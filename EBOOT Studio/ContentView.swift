@@ -543,6 +543,9 @@ struct ContentView: View {
         saveTaskToken = token
         isSaving = true
         saveProgress = 0
+        // Until the writing below has ended, one way or the other, the app
+        // doesn't quit.
+        SaveActivity.begin()
         let report: (Double) -> Void = { p in
             DispatchQueue.main.async {
                 if !token.isCancelled { saveProgress = p }
@@ -581,6 +584,7 @@ struct ContentView: View {
                     try iso.write(to: url)
                 }
                 DispatchQueue.main.async {
+                    defer { SaveActivity.end() }
                     guard saveTaskToken === token else {
                         // Cancelled just as it finished.
                         if !replacesSource { try? FileManager.default.removeItem(at: url) }
@@ -598,6 +602,7 @@ struct ContentView: View {
                 // Don't leave half a file behind.
                 if !replacesSource { try? FileManager.default.removeItem(at: url) }
                 DispatchQueue.main.async {
+                    defer { SaveActivity.end() }
                     guard saveTaskToken === token else { return }
                     isSaving = false
                     saveTaskToken = nil
