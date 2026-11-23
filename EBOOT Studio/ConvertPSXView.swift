@@ -34,43 +34,42 @@ struct ConvertPSXView: View {
     @State private var progress: Double = 0
     @State private var statusMessage: String = ""
     @State private var errorMessage: String?
+    // The disc row a drag is hovering over, if any.
+    @State private var targetedDisc: Int?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Convert PSX → PSP")
-                    .font(.title3.weight(.semibold))
-                Spacer()
-                Button("Cancel", action: onCancel)
-                    .keyboardShortcut(.cancelAction)
-            }
+        VStack(alignment: .leading, spacing: 18) {
+            Text("Convert PSX → PSP")
+                .font(.system(size: 22, weight: .bold))
 
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Title").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                fieldLabel("Title")
                 TextField("Game title", text: $title)
                     .textFieldStyle(.roundedBorder)
             }
 
-            HStack {
-                Text("Discs").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    if discs.count < 5 { discs.append(DiscRow()) }
-                } label: {
-                    Label("Add Disc", systemImage: "plus")
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    fieldLabel("Discs")
+                    Spacer()
+                    Button {
+                        if discs.count < 5 { discs.append(DiscRow()) }
+                    } label: {
+                        Label("Add Disc", systemImage: "plus")
+                    }
+                    .controlSize(.small)
+                    .disabled(discs.count >= 5)
                 }
-                .controlSize(.small)
-                .disabled(discs.count >= 5)
+
+                VStack(spacing: 8) {
+                    ForEach(discs.indices, id: \.self) { i in
+                        discRow(index: i)
+                    }
+                }
             }
 
-            VStack(spacing: 8) {
-                ForEach(discs.indices, id: \.self) { i in
-                    discRow(index: i)
-                }
-            }
-
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Opening Screen").font(.caption).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 6) {
+                fieldLabel("Opening Screen")
                 Picker("Opening Screen", selection: $useOriginalBootScreen) {
                     Text("POPS default").tag(false)
                     Text("Original").tag(true)
@@ -78,7 +77,7 @@ struct ConvertPSXView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 Text("Keep the POPS splash shown at launch, or replace it with the classic boot screen.")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundStyle(.secondary)
             }
 
@@ -97,13 +96,16 @@ struct ConvertPSXView: View {
             }
 
             HStack {
+                Button("Cancel", action: onCancel)
+                    .keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Convert…", action: startConversion)
                     .buttonStyle(.borderedProminent)
                     .disabled(!canConvert)
             }
+            .controlSize(.large)
         }
-        .padding(20)
+        .padding(24)
         .frame(width: 560)
         .onAppear {
             guard !didApplyInitial else { return }
@@ -114,6 +116,12 @@ struct ConvertPSXView: View {
         }
     }
 
+    private func fieldLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.callout.weight(.medium))
+            .foregroundStyle(.secondary)
+    }
+
     private var canConvert: Bool {
         !isConverting
             && !title.isEmpty
@@ -121,7 +129,6 @@ struct ConvertPSXView: View {
     }
 
     private func discRow(index i: Int) -> some View {
-        let bg = Color.secondary.opacity(0.08)
         let disc = discs[i]
         let allExist = !disc.imageURLs.isEmpty && disc.imageURLs.allSatisfy { FileManager.default.fileExists(atPath: $0.path) }
         let binStatus: PillStatus
@@ -155,14 +162,20 @@ struct ConvertPSXView: View {
 
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 6)
-            .padding(.horizontal, 8)
-            .background(RoundedRectangle(cornerRadius: 6).fill(bg))
+            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.primary.opacity(0.045)))
             .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(Color.secondary.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4]))
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(.tint, lineWidth: 2)
+                    .opacity(targetedDisc == i ? 1 : 0)
             )
-            .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            .onDrop(of: [.fileURL], isTargeted: Binding(
+                get: { targetedDisc == i },
+                set: { targeted in
+                    if targeted { targetedDisc = i } else if targetedDisc == i { targetedDisc = nil }
+                }
+            )) { providers in
                 handleDrop(providers, into: i)
             }
 
@@ -349,7 +362,12 @@ struct ConvertPSXView: View {
             } catch {
                 errorMessage = "Could not parse CCD: \(error.localizedDescription)"
             }
-        case "bin", "iso", "img", "ecm":
+        case "bin", "iso", "img", "ecm", "cso":
+            // A CSO is always a PSP game, and an .iso can be one.
+            if ext == "cso" || (ext == "iso" && (try? PSPISOFile(url: url)) != nil) {
+                errorMessage = "\(url.lastPathComponent) is a PSP game, not a PSX disc. Open it from the main window to edit its artwork."
+                return
+            }
             if !discs[index].imageURLs.contains(url) {
                 discs[index].imageURLs.append(url)
                 // Keep the ordering deterministic (by filename).

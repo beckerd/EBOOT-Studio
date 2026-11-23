@@ -88,6 +88,9 @@ enum PBPError: LocalizedError {
     case invalidHeader(String)
     case notAPNG
     case dimensionMismatch(expectedWidth: Int, expectedHeight: Int, gotWidth: Int, gotHeight: Int)
+    case notAPMF
+    case wrongVideoSize(width: Int, height: Int)
+    case notAnAT3
 
     var errorDescription: String? {
         switch self {
@@ -97,6 +100,12 @@ enum PBPError: LocalizedError {
             return "The dropped file is not a PNG image."
         case .dimensionMismatch(let ew, let eh, let gw, let gh):
             return "Replacement image must be \(ew)×\(eh) pixels, but this one is \(gw)×\(gh)."
+        case .notAPMF:
+            return "The dropped file is not a PMF video."
+        case .wrongVideoSize(let width, let height):
+            return "An animated icon must be 144×80 pixels, but this video is \(width)×\(height)."
+        case .notAnAT3:
+            return "The dropped file is not ATRAC3 audio (.at3)."
         }
     }
 }
@@ -115,6 +124,102 @@ enum PNGInspector {
         let width = data.readUInt32BE(at: 16)
         let height = data.readUInt32BE(at: 20)
         return (Int(width), Int(height))
+    }
+}
+
+// A PMF is Sony's PSMF container: a header, then the video stream. The header
+// holds the first and last timestamps, as six-byte big-endian counts of a
+// 90 kHz clock at 0x54 and 0x5A, and the number of streams at 0x80. Each
+// stream has a 16-byte entry from 0x82 on. A video stream's ID is 0xE0 or
+// above, and bytes 12 and 13 of its entry give its width and height in units
+// of 16 pixels.
+enum PMFInspector {
+    static let signature = Data("PSMF".utf8)
+
+    static func isPMF(_ data: Data) -> Bool {
+        return data.count >= 0x82 && data.prefix(4) == signature
+    }
+
+    static func dimensions(_ data: Data) -> (width: Int, height: Int)? {
+        guard isPMF(data) else { return nil }
+        let streamCount = Int(data[data.startIndex + 0x80]) << 8 | Int(data[data.startIndex + 0x81])
+        for index in 0..<streamCount {
+            let entry = data.startIndex + 0x82 + index * 16
+            guard entry + 16 <= data.endIndex else { return nil }
+            if data[entry] & 0xF0 == 0xE0 {
+                return (Int(data[entry + 12]) * 16, Int(data[entry + 13]) * 16)
+            }
+        }
+        return nil
+    }
+
+    // Seconds of video, from the low four bytes of each timestamp.
+    static func duration(_ data: Data) -> TimeInterval? {
+        guard isPMF(data) else { return nil }
+        let first = data.readUInt32BE(at: 0x56)
+        let last = data.readUInt32BE(at: 0x5C)
+        guard last > first else { return nil }
+        return TimeInterval(last - first) / 90_000
+    }
+}
+
+// SND0.AT3 is a RIFF WAVE file whose "fmt " chunk names one of Sony's two
+// codecs: ATRAC3 by the format tag 0x0270, ATRAC3plus by the "extensible" tag
+// 0xFFFE with ATRAC3plus's identifier after it. A "fact" chunk counts the
+// samples.
+enum AT3Inspector {
+    private static let atrac3plus = Data([
+        0xBF, 0xAA, 0x23, 0xE9, 0x58, 0xCB, 0x71, 0x44, 0xA1, 0x19, 0xFF, 0xFA, 0x01, 0xE4, 0xCE, 0x62,
+    ])
+
+    // The codec's name and the sound's length in seconds, or nil if the data
+    // isn't ATRAC3 audio.
+    static func info(_ data: Data) -> (codec: String, duration: TimeInterval?)? {
+        guard data.count >= 12, data.prefix(4) == Data("RIFF".utf8),
+              data.subdata(in: data.startIndex + 8..<data.startIndex + 12) == Data("WAVE".utf8) else { return nil }
+        var codec: String?
+        var sampleRate = 0
+        var bytesPerSecond = 0
+        var samples: Int?
+        var soundSize: Int?
+
+        var position = 12
+        while position + 8 <= data.count {
+            let start = data.startIndex + position
+            let name = data.subdata(in: start..<start + 4)
+            let size = Int(data.readUInt32LE(at: position + 4))
+            let body = position + 8
+            if name == Data("fmt ".utf8), size >= 16, body + size <= data.count {
+                sampleRate = Int(data.readUInt32LE(at: body + 4))
+                bytesPerSecond = Int(data.readUInt32LE(at: body + 8))
+                switch data.readUInt16LE(at: body) {
+                case 0x0270:
+                    codec = "ATRAC3"
+                case 0xFFFE where size >= 40
+                    && data.subdata(in: data.startIndex + body + 24..<data.startIndex + body + 40) == atrac3plus:
+                    codec = "ATRAC3plus"
+                default:
+                    return nil
+                }
+            } else if name == Data("fact".utf8), size >= 4, body + 4 <= data.count {
+                samples = Int(data.readUInt32LE(at: body))
+            } else if name == Data("data".utf8) {
+                // The sound itself, which runs to the end of the file.
+                soundSize = min(size, data.count - body)
+                break
+            }
+            // Chunks start on even offsets.
+            position = body + size + size % 2
+        }
+
+        guard let codec else { return nil }
+        if let samples, sampleRate > 0 {
+            return (codec, TimeInterval(samples) / TimeInterval(sampleRate))
+        }
+        if let soundSize, bytesPerSecond > 0 {
+            return (codec, TimeInterval(soundSize) / TimeInterval(bytesPerSecond))
+        }
+        return (codec, nil)
     }
 }
 
@@ -303,24 +408,5 @@ struct ParamSFO: Equatable {
         }
         entry.data = encoded
         entries[index] = entry
-    }
-}
-
-extension PBPFile {
-    var title: String? {
-        get {
-            guard let sfoData = sections["PARAM.SFO"], !sfoData.isEmpty,
-                  let sfo = try? ParamSFO(data: sfoData) else { return nil }
-            return sfo.string(forKey: "TITLE")
-        }
-    }
-
-    mutating func setTitle(_ newTitle: String) throws {
-        guard let sfoData = sections["PARAM.SFO"], !sfoData.isEmpty else {
-            throw PBPError.invalidHeader("This PBP has no PARAM.SFO section to edit.")
-        }
-        var sfo = try ParamSFO(data: sfoData)
-        sfo.setString(newTitle, forKey: "TITLE")
-        sections["PARAM.SFO"] = sfo.serialize()
     }
 }

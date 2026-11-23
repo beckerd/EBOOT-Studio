@@ -13,8 +13,9 @@ struct EBOOTStudioApp: App {
         WindowGroup {
             ContentView()
         }
-        // Transparent title bar: the blueprint backdrop extends to the top
-        // of the window, with only the traffic lights overlaid.
+        // No title bar: the content runs to the top of the window, with only
+        // the traffic lights over it.
         .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 640, height: 700)
     }
 }

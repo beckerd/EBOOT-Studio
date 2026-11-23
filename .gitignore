@@ -9,3 +9,6 @@ xcuserdata/
 DerivedData/
 build/
 *.app
+
+# Local-only icon generator
+scripts/make-icon.swift
