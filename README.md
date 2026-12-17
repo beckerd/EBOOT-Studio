@@ -18,6 +18,7 @@ The code for EBOOT Studio was written by Claude Fable 5, Anthropic's AI model. I
 - **Edit an existing PBP, ISO, or CSO**
   - Replace the game icon (`ICON0.PNG`), background (`PIC1.PNG`), or info panel (`PIC0.PNG`). The editor rotates, resizes, and center-crops images to fit the original artwork. Empty slots use 144 × 80, 480 × 272, and 310 × 180 pixels respectively.
   - Add, replace, or remove the animated icon (`ICON1.PMF`). Use an MP4, MOV, GIF, or a ready-made 144 × 80 PMF.
+  - For videos and GIFs, **Fill** crops to the icon’s 144 × 80 shape while keeping the original proportions. Zoom in to remove black bars in the source and drag the preview to reposition the picture. **Fit** shows the whole frame with padding when needed. **Stretch** changes the proportions to fill the icon. **Reset Crop** keeps your trim selection.
   - Add, replace, or remove the music (`SND0.AT3`). Use a WAV, MP3, M4A, the sound from a video, or a ready-made AT3.
   - Choose the start and length of a clip, preview it, then click **Use Clip**. New clips can be up to 15 seconds long. When a video supplies both the icon and the music, both use the same selection. The app asks before replacing existing music.
   - Click the play buttons to preview the actual animated icon and music before saving. Previews loop. Music previews cover the first two minutes of longer tracks. Ready-made PMF and AT3 files are kept as supplied.

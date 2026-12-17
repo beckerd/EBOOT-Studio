@@ -29,8 +29,8 @@ nonisolated enum AnimatedIconError: LocalizedError {
 }
 
 // An animated icon is 144 by 80 pixels at 29.97 pictures a second, without
-// sound. A video is scaled to fill that shape, with whatever sticks out cut
-// off evenly. Video and audio share the same selection.
+// sound. Video and audio share the same time selection. The icon uses the
+// framing chosen in the trim sheet.
 nonisolated enum AnimatedIcon {
     // What can be converted. A finished PMF is used as it is instead.
     static let sourceTypes: [UTType] = [.movie, .gif]
@@ -111,7 +111,7 @@ nonisolated enum AnimatedIcon {
                 throw CancellationError()
             }
             if let slot = slots[result.requestedTime], let image = try? result.image {
-                frames[slot] = frame(from: image)
+                frames[slot] = frame(from: image, framing: selection.framing)
             }
             completed += 1
             progress(Double(completed) / Double(count))
@@ -153,7 +153,7 @@ nonisolated enum AnimatedIcon {
                 film.order.append(previous)
             } else {
                 guard let image = CGImageSourceCreateImageAtIndex(source, index, nil),
-                      let frame = frame(from: image) else { throw AnimatedIconError.unreadable }
+                      let frame = frame(from: image, framing: selection.framing) else { throw AnimatedIconError.unreadable }
                 decoded[index] = film.frames.count
                 film.order.append(film.frames.count)
                 film.frames.append(frame)
@@ -163,22 +163,23 @@ nonisolated enum AnimatedIcon {
         return film
     }
 
-    // `image` scaled to fill the icon and converted for the encoder.
-    private static func frame(from image: CGImage) -> Frame? {
+    private static func frame(from image: CGImage, framing: VideoFraming) -> Frame? {
         guard image.width > 0, image.height > 0,
               let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                 data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
                 bitmapInfo: CGImageAlphaInfo.noneSkipFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue
               ) else { return nil }
-        // Black behind anything see-through.
+        // Black behind transparency and in any margins requested by Fit.
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: width, height: height))
         context.interpolationQuality = .high
-        let scale = max(Double(width) / Double(image.width), Double(height) / Double(image.height))
-        let size = CGSize(width: Double(image.width) * scale, height: Double(image.height) * scale)
-        context.draw(image, in: CGRect(x: (Double(width) - size.width) / 2, y: (Double(height) - size.height) / 2,
-                                       width: size.width, height: size.height))
+        let source = CGSize(width: image.width, height: image.height)
+        let canvas = CGSize(width: width, height: height)
+        var rect = framing.placement(of: source, in: canvas)
+        // The bitmap context measures y from the bottom of the icon.
+        rect.origin.y = canvas.height - rect.maxY
+        context.draw(image, in: rect)
         guard let pixels = context.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
 
         // Blue, green, red and a spare byte for each pixel, top row first.

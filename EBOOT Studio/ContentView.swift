@@ -857,7 +857,7 @@ private struct ArtworkSlot: Identifiable {
                 kind: .video,
                 title: "Animated Icon",
                 format: "MP4, MOV, GIF or PMF",
-                detail: "Choose up to 15 seconds from a video or GIF. A video’s sound can become the menu music."
+                detail: "Trim and crop up to 15 seconds of video or GIF. A video’s sound can become the menu music."
             ),
             ArtworkSlot(
                 section: "SND0.AT3",
