@@ -30,7 +30,7 @@ nonisolated enum AnimatedIconError: LocalizedError {
 
 // An animated icon is 144 by 80 pixels at 29.97 pictures a second, without
 // sound. A video is scaled to fill that shape, with whatever sticks out cut
-// off evenly, and only its beginning is used.
+// off evenly. Video and audio share the same selection.
 nonisolated enum AnimatedIcon {
     // What can be converted. A finished PMF is used as it is instead.
     static let sourceTypes: [UTType] = [.movie, .gif]
@@ -38,7 +38,7 @@ nonisolated enum AnimatedIcon {
     // The menu gives the icon and the music together about 500 kB, going by
     // what people have found to work. This leaves the music half of it.
     static let sizeLimit = 240_000
-    static let longest: TimeInterval = 15
+    static let longest = VideoTrim.maximumDuration
 
     // Short GIFs are repeated to last about this long, so that the icon
     // doesn't have to start over several times a second.
@@ -50,9 +50,9 @@ nonisolated enum AnimatedIcon {
 
     // The finished ICON1.PMF for the video or GIF at `url`.
     @concurrent
-    static func make(from url: URL, progress: @escaping (Double) -> Void,
+    static func make(from url: URL, trim: VideoTrim = .init(), progress: @escaping (Double) -> Void,
                      isCancelled: @escaping () -> Bool) async throws -> Data {
-        let film = try await film(from: url, progress: { progress($0 * 0.8) }, isCancelled: isCancelled)
+        let film = try await film(from: url, trim: trim, progress: { progress($0 * 0.8) }, isCancelled: isCancelled)
         return try file(for: film, progress: { progress(0.8 + $0 * 0.2) }, isCancelled: isCancelled)
     }
 
@@ -72,25 +72,25 @@ nonisolated enum AnimatedIcon {
         var order: [Int]
     }
 
-    static func film(from url: URL, progress: (Double) -> Void, isCancelled: () -> Bool) async throws -> Film {
+    static func film(from url: URL, trim: VideoTrim = .init(), progress: (Double) -> Void, isCancelled: () -> Bool) async throws -> Film {
         let type = UTType(filenameExtension: url.pathExtension.lowercased())
         if type?.conforms(to: .gif) == true {
-            return try film(fromGIF: url, progress: progress, isCancelled: isCancelled)
+            return try film(fromGIF: url, trim: trim, progress: progress, isCancelled: isCancelled)
         }
-        return try await film(fromVideo: url, progress: progress, isCancelled: isCancelled)
+        return try await film(fromVideo: url, trim: trim, progress: progress, isCancelled: isCancelled)
     }
 
-    private static func film(fromVideo url: URL, progress: (Double) -> Void, isCancelled: () -> Bool) async throws -> Film {
+    private static func film(fromVideo url: URL, trim: VideoTrim, progress: (Double) -> Void, isCancelled: () -> Bool) async throws -> Film {
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration),
               let tracks = try? await asset.loadTracks(withMediaType: .video), !tracks.isEmpty,
-              duration.seconds.isFinite, duration.seconds > 0 else {
+              let selection = trim.limited(to: duration.seconds) else {
             throw AnimatedIconError.unreadable
         }
 
-        let seconds = min(duration.seconds, longest)
-        let count = max(1, Int((seconds * PMFWriter.picturesPerSecond).rounded()))
-        let times = (0..<count).map { CMTime(value: CMTimeValue($0) * 1001, timescale: 30000) }
+        let count = max(1, Int((selection.duration * PMFWriter.picturesPerSecond).rounded()))
+        let start = CMTime(seconds: selection.start, preferredTimescale: 30_000)
+        let times = (0..<count).map { start + CMTime(value: CMTimeValue($0) * 1001, timescale: 30_000) }
 
         let generator = AVAssetImageGenerator(asset: asset)
         // Upright, at exactly the times asked for, and already scaled down
@@ -100,60 +100,65 @@ nonisolated enum AnimatedIcon {
         generator.requestedTimeToleranceAfter = .zero
         generator.maximumSize = CGSize(width: width * 4, height: width * 4)
 
-        var film = Film(frames: [], order: [])
+        // A missing image must keep its original time slot so video and music
+        // stay in sync, even if the generator replies out of order.
+        let slots = Dictionary(uniqueKeysWithValues: zip(times, times.indices))
+        var frames = [Frame?](repeating: nil, count: count)
+        var completed = 0
         for await result in generator.images(for: times) {
             if isCancelled() {
                 generator.cancelAllCGImageGeneration()
                 throw CancellationError()
             }
-            // A time with no picture, as can happen at the very end, shows
-            // the one before again.
-            if let image = try? result.image, let frame = frame(from: image) {
-                film.frames.append(frame)
+            if let slot = slots[result.requestedTime], let image = try? result.image {
+                frames[slot] = frame(from: image)
             }
-            guard !film.frames.isEmpty else { throw AnimatedIconError.unreadable }
-            film.order.append(film.frames.count - 1)
-            progress(Double(film.order.count) / Double(count))
+            completed += 1
+            progress(Double(completed) / Double(count))
         }
-        guard !film.order.isEmpty else { throw AnimatedIconError.unreadable }
+        return try film(fromVideoFrames: frames)
+    }
+
+    // A video's first picture can start slightly after the audio. Hold that
+    // first picture across the leading gap, and the preceding one thereafter.
+    static func film(fromVideoFrames frames: [Frame?]) throws -> Film {
+        var film = Film(frames: [], order: [])
+        for frame in frames {
+            if let frame { film.frames.append(frame) }
+            film.order.append(max(0, film.frames.count - 1))
+        }
+        guard !film.frames.isEmpty else { throw AnimatedIconError.unreadable }
         return film
     }
 
-    private static func film(fromGIF url: URL, progress: (Double) -> Void, isCancelled: () -> Bool) throws -> Film {
+    private static func film(fromGIF url: URL, trim: VideoTrim, progress: (Double) -> Void, isCancelled: () -> Bool) throws -> Film {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { throw AnimatedIconError.unreadable }
-        var film = Film(frames: [], order: [])
-        // When each picture gives way to the next, in seconds.
-        var ends: [TimeInterval] = []
-        var elapsed: TimeInterval = 0
+        let timeline = try GIFTimeline(source: source, isCancelled: isCancelled)
+        guard let selection = trim.limited(to: timeline.duration) else { throw AnimatedIconError.unreadable }
 
-        let count = CGImageSourceGetCount(source)
-        for index in 0..<count {
-            if isCancelled() { throw CancellationError() }
-            guard let image = CGImageSourceCreateImageAtIndex(source, index, nil),
-                  let frame = frame(from: image) else { continue }
-            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-            let timing = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-            var delay = timing?[kCGImagePropertyGIFUnclampedDelayTime] as? Double
-                ?? timing?[kCGImagePropertyGIFDelayTime] as? Double ?? 0.1
-            // Next to no delay means the usual tenth of a second, as browsers
-            // have it.
-            if delay < 0.011 { delay = 0.1 }
-            elapsed += delay
-            film.frames.append(frame)
-            ends.append(elapsed)
-            // Past the longest icon there's no use reading on.
-            if elapsed >= longest { break }
-            progress(Double(index + 1) / Double(count))
-        }
-        guard !film.frames.isEmpty, elapsed > 0 else { throw AnimatedIconError.unreadable }
-
-        // Whole rounds only, so that it still loops cleanly.
-        let rounds = max(1, Int(shortest / elapsed))
-        let seconds = min(elapsed * Double(rounds), longest)
+        // Repeat only whole GIFs. A deliberately trimmed excerpt should keep
+        // the exact duration chosen in the sheet.
+        let whole = selection.start == 0 && selection.duration == timeline.duration
+        let rounds = whole ? max(1, Int(shortest / selection.duration)) : 1
+        let seconds = min(selection.duration * Double(rounds), longest)
         let pictures = max(1, Int((seconds * PMFWriter.picturesPerSecond).rounded()))
+        var film = Film(frames: [], order: [])
+        var decoded = [Int: Int]()
         for picture in 0..<pictures {
-            let time = (Double(picture) / PMFWriter.picturesPerSecond).truncatingRemainder(dividingBy: elapsed)
-            film.order.append(ends.firstIndex(where: { time < $0 }) ?? ends.count - 1)
+            if isCancelled() { throw CancellationError() }
+            let elapsed = Double(picture) / PMFWriter.picturesPerSecond
+            let time = selection.start + elapsed.truncatingRemainder(dividingBy: selection.duration)
+            let index = timeline.index(at: time)
+            if let previous = decoded[index] {
+                film.order.append(previous)
+            } else {
+                guard let image = CGImageSourceCreateImageAtIndex(source, index, nil),
+                      let frame = frame(from: image) else { throw AnimatedIconError.unreadable }
+                decoded[index] = film.frames.count
+                film.order.append(film.frames.count)
+                film.frames.append(frame)
+            }
+            progress(Double(picture + 1) / Double(pictures))
         }
         return film
     }

@@ -18,8 +18,10 @@ enum ECMDecoder {
     static func decode(
         inputURL: URL,
         outputURL: URL,
+        isCancelled: () -> Bool = { false },
         progress: @escaping (Double) -> Void
     ) throws {
+        if isCancelled() { throw CancellationError() }
         // Memory-map the ECM input so index-based access is cheap.
         let inputData = try Data(contentsOf: inputURL, options: [.mappedIfSafe])
         let inSize = inputData.count
@@ -31,8 +33,8 @@ enum ECMDecoder {
             throw ECMError.badMagic
         }
 
-        FileManager.default.createFile(atPath: outputURL.path, contents: nil)
-        guard let output = try? FileHandle(forWritingTo: outputURL) else {
+        guard FileManager.default.createFile(atPath: outputURL.path, contents: nil),
+              let output = try? FileHandle(forWritingTo: outputURL) else {
             throw ECMError.cannotOpenOutput
         }
         defer { try? output.close() }
@@ -54,6 +56,7 @@ enum ECMDecoder {
         }
 
         outer: while true {
+            if isCancelled() { throw CancellationError() }
             guard cursor < inSize else { throw ECMError.unexpectedEOF }
             var c = Int(inputData[cursor]); cursor += 1
             var bits = 5
@@ -73,6 +76,7 @@ enum ECMDecoder {
             case 0:
                 var remaining = Int(num)
                 while remaining > 0 {
+                    if isCancelled() { throw CancellationError() }
                     let chunk = min(2352, remaining)
                     guard cursor + chunk <= inSize else { throw ECMError.unexpectedEOF }
                     for i in 0..<chunk { sector[i] = inputData[cursor + i] }
@@ -84,6 +88,7 @@ enum ECMDecoder {
                 }
             case 1:
                 for _ in 0..<num {
+                    if isCancelled() { throw CancellationError() }
                     zeroSector(&sector)
                     for i in 1...10 { sector[i] = 0xFF }
                     sector[0x0F] = 0x01
@@ -101,6 +106,7 @@ enum ECMDecoder {
                 }
             case 2:
                 for _ in 0..<num {
+                    if isCancelled() { throw CancellationError() }
                     zeroSector(&sector)
                     for i in 1...10 { sector[i] = 0xFF }
                     sector[0x0F] = 0x02
@@ -116,6 +122,7 @@ enum ECMDecoder {
                 }
             case 3:
                 for _ in 0..<num {
+                    if isCancelled() { throw CancellationError() }
                     zeroSector(&sector)
                     for i in 1...10 { sector[i] = 0xFF }
                     sector[0x0F] = 0x02
@@ -142,7 +149,7 @@ enum ECMDecoder {
 
         // Flush any remaining output.
         if !outBuffer.isEmpty {
-            output.write(Data(outBuffer))
+            try output.write(contentsOf: Data(outBuffer))
             outBuffer.removeAll(keepingCapacity: true)
         }
 
@@ -153,6 +160,7 @@ enum ECMDecoder {
         if recorded != checkEDC {
             throw ECMError.edcMismatch(expected: recorded, got: checkEDC)
         }
+        try output.synchronize()
         progress(1.0)
     }
 
@@ -160,7 +168,7 @@ enum ECMDecoder {
 
     private static func flushIfNeeded(_ buffer: inout [UInt8], to fh: FileHandle) throws {
         if buffer.count >= outputBufferSize {
-            fh.write(Data(buffer))
+            try fh.write(contentsOf: Data(buffer))
             buffer.removeAll(keepingCapacity: true)
         }
     }

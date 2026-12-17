@@ -13,6 +13,7 @@ private let canvas = Color(nsColor: .textBackgroundColor)
 struct ContentView: View {
     @State private var game: GameFile?
     @State private var sourceURL: URL?
+    @State private var sourceRevision: FileRevision?
     @State private var hasArtworkChanges = false
     @State private var isTargeted = false
     @State private var errorMessage: String?
@@ -20,6 +21,13 @@ struct ContentView: View {
     @State private var titleAvailable: Bool = false
     @FocusState private var focus: FocusTarget?
     @State private var conversionRequest: ConversionRequest?
+    @State private var trimRequest: TrimRequest?
+
+    private struct TrimRequest: Identifiable {
+        let id = UUID()
+        let url: URL
+        let slot: ArtworkSlot
+    }
 
     // Bundles the "open the converter" trigger and its pre-loaded URLs into
     // a single Identifiable value so the sheet presentation is atomic with
@@ -29,6 +37,7 @@ struct ContentView: View {
         let urls: [URL]
     }
     @State private var isSaving = false
+    @State private var isCancellingSave = false
     @State private var saveProgress: Double = 0
     @State private var savedFileURL: URL?
     @State private var saveTaskToken: CancelToken?
@@ -42,30 +51,33 @@ struct ContentView: View {
     // music and the user is being asked which to keep.
     @State private var offeredMusic: Data?
 
-    // Reference type so background threads can flip cancellation cooperatively.
-    nonisolated final class CancelToken: @unchecked Sendable {
-        var isCancelled = false
-    }
-
     enum FocusTarget {
         case editWorkflow, convertWorkflow, title
     }
 
     var body: some View {
-        Group {
+        // Keep the same window observer while switching between workflows.
+        ZStack {
             if game != nil {
                 editorView
             } else {
                 welcomeView
             }
         }
+        .disabled(isSaving || isLoading || isConverting || trimRequest != nil || savedFileURL != nil)
         .frame(minWidth: 560, minHeight: 480)
         .background(canvas.ignoresSafeArea())
+        .background {
+            EditorWindow(edited: isEdited, hasPendingChanges: { isEdited || isConverting },
+                         saving: { isSaving })
+                .frame(width: 0, height: 0)
+        }
         .overlay {
             if isSaving {
-                progressOverlay(title: "Saving…", progress: saveProgress) {
+                progressOverlay(title: isCancellingSave ? "Cancelling…" : "Saving…", progress: saveProgress) {
                     cancelSave()
                 }
+                .disabled(isCancellingSave)
             } else if isLoading {
                 progressOverlay(title: "Opening…", progress: loadProgress) {
                     cancelLoad()
@@ -88,6 +100,14 @@ struct ContentView: View {
             Button("Keep Current Music", role: .cancel) { offeredMusic = nil }
         } message: {
             Text("This game already has music. The video's sound would take its place.")
+        }
+        .sheet(item: $trimRequest) { request in
+            VideoTrimView(url: request.url, audioOnly: request.slot.kind == .sound) { trim in
+                trimRequest = nil
+                convert(request.url, for: request.slot, trim: trim)
+            } onCancel: {
+                trimRequest = nil
+            }
         }
         .sheet(item: $conversionRequest) { request in
             ConvertPSXView(
@@ -133,8 +153,8 @@ struct ContentView: View {
                 WorkflowRow(
                     symbol: "paintbrush.pointed.fill",
                     tint: .orange,
-                    title: "Edit a PBP or ISO",
-                    subtitle: "Swap the icon, backgrounds, and name of an EBOOT.PBP, ISO, or CSO.",
+                    title: "Edit a PBP, ISO, or CSO",
+                    subtitle: "Customize the title, artwork, animated icon, and menu music.",
                     action: chooseGame
                 )
                 .focused($focus, equals: .editWorkflow)
@@ -210,7 +230,9 @@ struct ContentView: View {
             }
             Divider()
             HStack {
-                Button("Start Over", action: resetToEmpty)
+                Button("Start Over") {
+                    if !isEdited || CloseGuard.confirmDiscard() { resetToEmpty() }
+                }
                 Spacer()
                 Button("Save As…", action: save)
                     .buttonStyle(.borderedProminent)
@@ -384,7 +406,10 @@ struct ContentView: View {
             let didStart = url.startAccessingSecurityScopedResource()
             defer { if didStart { url.stopAccessingSecurityScopedResource() } }
             do {
-                show(.iso(try PSPISOFile(url: url)), from: url)
+                let revision = try FileRevision(at: url)
+                let file = try PSPISOFile(url: url)
+                guard try FileRevision(at: url) == revision else { throw SafeOutput.WriteError.changed }
+                show(.iso(file), from: url, revision: revision)
                 return
             } catch PSPISOError.notAnISO, PSPISOError.notAPSPGame {
                 // Some other disc: a PS1 rip can be a plain .iso too. A CSO
@@ -420,7 +445,8 @@ struct ContentView: View {
         }
     }
 
-    private func show(_ file: GameFile, from url: URL) {
+    private func show(_ file: GameFile, from url: URL, revision: FileRevision) {
+        sourceRevision = revision
         game = file
         sourceURL = url
         hasArtworkChanges = false
@@ -431,6 +457,7 @@ struct ContentView: View {
     private func resetToEmpty() {
         game = nil
         sourceURL = nil
+        sourceRevision = nil
         hasArtworkChanges = false
         titleText = ""
         titleAvailable = false
@@ -449,9 +476,10 @@ struct ContentView: View {
             let didStart = url.startAccessingSecurityScopedResource()
             defer { if didStart { url.stopAccessingSecurityScopedResource() } }
 
-            let result: Result<PBPFile, Error>
+            let result: Result<(PBPFile, FileRevision), Error>
             do {
-                let data = try readInChunks(url: url, cancel: token) { p in
+                let revision = try FileRevision(at: url)
+                let data = try readInChunks(url: url, total: Int(revision.size), cancel: token) { p in
                     DispatchQueue.main.async {
                         if !token.isCancelled { loadProgress = p }
                     }
@@ -462,7 +490,8 @@ struct ContentView: View {
                     }
                     return
                 }
-                result = .success(try PBPFile(data: data))
+                guard try FileRevision(at: url) == revision else { throw SafeOutput.WriteError.changed }
+                result = .success((try PBPFile(data: data), revision))
             } catch {
                 result = .failure(error)
             }
@@ -472,8 +501,8 @@ struct ContentView: View {
                 isLoading = false
                 loadTaskToken = nil
                 switch result {
-                case .success(let file):
-                    show(.pbp(file), from: url)
+                case .success(let (file, revision)):
+                    show(.pbp(file), from: url, revision: revision)
                 case .failure(let error):
                     errorMessage = "Could not open file: \(error.localizedDescription)"
                 }
@@ -489,9 +518,7 @@ struct ContentView: View {
 
     // Reads a file in 4 MB chunks, checking the cancel token between chunks
     // so a slow read can be aborted without corruption.
-    private func readInChunks(url: URL, cancel: CancelToken, progress: @escaping (Double) -> Void) throws -> Data {
-        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-        let total = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
+    private func readInChunks(url: URL, total: Int, cancel: CancelToken, progress: @escaping (Double) -> Void) throws -> Data {
         guard total > 0 else {
             throw NSError(domain: "EBOOTStudio", code: 1,
                           userInfo: [NSLocalizedDescriptionKey: "File is empty."])
@@ -500,17 +527,15 @@ struct ContentView: View {
         defer { try? fh.close() }
 
         var data = Data()
-        data.reserveCapacity(Int(total))
-        let chunkSize = 4 * 1024 * 1024
-        var read: UInt64 = 0
-        while read < total {
+        data.reserveCapacity(total)
+        while data.count < total {
             if cancel.isCancelled { throw CancellationError() }
-            let want = min(UInt64(chunkSize), total - read)
-            let chunk = fh.readData(ofLength: Int(want))
-            if chunk.isEmpty { break }
+            let want = min(4 * 1024 * 1024, total - data.count)
+            guard let chunk = try fh.read(upToCount: want), !chunk.isEmpty else {
+                throw SafeOutput.WriteError.incomplete
+            }
             data.append(chunk)
-            read += UInt64(chunk.count)
-            progress(Double(read) / Double(total))
+            progress(Double(data.count) / Double(total))
         }
         return data
     }
@@ -518,7 +543,7 @@ struct ContentView: View {
     // MARK: - Saving
 
     private func save() {
-        guard var game = game else { return }
+        guard !isSaving, !isConverting, savedFileURL == nil, var game else { return }
         if titleAvailable, titleText != game.title {
             do {
                 try game.setTitle(titleText)
@@ -531,185 +556,59 @@ struct ContentView: View {
         // No allowedContentTypes: the panel would append a lowercase ".pbp"
         // to the already-uppercase "EBOOT.PBP" name.
         panel.nameFieldStringValue = sourceURL?.lastPathComponent ?? "EBOOT.PBP"
-        // Start beside the original, so saving over it is one click away. For
-        // a plain ISO that's also the quick way: it's patched where it is.
+        // Offer the original location. All formats use a separate draft.
         panel.directoryURL = sourceURL?.deletingLastPathComponent()
         guard panel.runModal() == .OK, let url = panel.url else { return }
         write(game, to: url)
     }
 
     private func write(_ game: GameFile, to url: URL) {
+        guard let source = sourceURL, let revision = sourceRevision else { return }
         let token = CancelToken()
         saveTaskToken = token
         isSaving = true
+        isCancellingSave = false
         saveProgress = 0
-        // Until the writing below has ended, one way or the other, the app
-        // doesn't quit.
         SaveActivity.begin()
-        let report: (Double) -> Void = { p in
-            DispatchQueue.main.async {
-                if !token.isCancelled { saveProgress = p }
-            }
-        }
-
-        // A PBP is written out whole. A plain ISO saved over itself only has
-        // its changed files patched; saved anywhere else, it's copied there
-        // first and the copy is patched. A CSO is always written out afresh,
-        // and one saved over itself takes the original's place at the end.
-        let source = sourceURL
-        var pbpData = Data()
-        var replacesSource = false
-        switch game {
-        case .pbp(let pbp): pbpData = pbp.serialize()
-        case .iso: replacesSource = source.map { isSameFile($0, url) } ?? false
-        }
 
         DispatchQueue.global(qos: .userInitiated).async {
-            do {
-                switch game {
-                case .pbp:
-                    try writeInChunks(data: pbpData, to: url, cancel: token, progress: report)
-                case .iso(let iso) where iso.isCompressed:
-                    guard let source = source else { throw CocoaError(.fileNoSuchFile) }
-                    let didStart = source.startAccessingSecurityScopedResource()
-                    defer { if didStart { source.stopAccessingSecurityScopedResource() } }
-                    try writeCSO(iso, from: source, to: url, replacingSource: replacesSource, cancel: token, progress: report)
-                case .iso(let iso):
-                    if !replacesSource {
-                        guard let source = source else { throw CocoaError(.fileNoSuchFile) }
-                        let didStart = source.startAccessingSecurityScopedResource()
-                        defer { if didStart { source.stopAccessingSecurityScopedResource() } }
-                        try copyInChunks(from: source, to: url, cancel: token, progress: report)
+            let result = Result {
+                try game.save(from: source, revision: revision, to: url, cancel: token) { progress in
+                    DispatchQueue.main.async {
+                        if saveTaskToken === token && !token.isCancelled { saveProgress = progress }
                     }
-                    try iso.write(to: url)
                 }
-                DispatchQueue.main.async {
-                    defer { SaveActivity.end() }
-                    guard saveTaskToken === token else {
-                        // Cancelled just as it finished.
-                        if !replacesSource { try? FileManager.default.removeItem(at: url) }
-                        return
-                    }
-                    self.game = game
+            }
+            DispatchQueue.main.async {
+                defer { SaveActivity.end() }
+                guard saveTaskToken === token else { return }
+                isSaving = false
+                isCancellingSave = false
+                saveTaskToken = nil
+                switch result {
+                case .success(let newRevision):
+                    // Cancellation after publication is a successful save.
+                    var saved = game
+                    saved.markSaved()
+                    self.game = saved
                     hasArtworkChanges = false
                     sourceURL = url
-                    isSaving = false
-                    saveTaskToken = nil
+                    sourceRevision = newRevision
                     saveProgress = 1
                     savedFileURL = url
-                }
-            } catch {
-                // Don't leave half a file behind.
-                if !replacesSource { try? FileManager.default.removeItem(at: url) }
-                DispatchQueue.main.async {
-                    defer { SaveActivity.end() }
-                    guard saveTaskToken === token else { return }
-                    isSaving = false
-                    saveTaskToken = nil
-                    errorMessage = "Save failed: \(error.localizedDescription)"
+                case .failure(let error):
+                    if !(error is CancellationError) {
+                        errorMessage = "Save failed: \(error.localizedDescription)"
+                    }
                 }
             }
         }
     }
 
     private func cancelSave() {
+        // Stay busy until the worker has either discarded or committed its draft.
+        isCancellingSave = true
         saveTaskToken?.isCancelled = true
-        saveTaskToken = nil
-        isSaving = false
-    }
-
-    // Whether two URLs lead to the same file on disk, however they're spelled.
-    private func isSameFile(_ first: URL, _ second: URL) -> Bool {
-        let first = first.resolvingSymlinksInPath().standardizedFileURL
-        let second = second.resolvingSymlinksInPath().standardizedFileURL
-        // The same path is the same file, even on a disk that can't vouch
-        // for a file's identity.
-        if first.path == second.path { return true }
-        func identifier(_ url: URL) -> (any NSObjectProtocol)? {
-            try? url.resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
-        }
-        guard let a = identifier(first), let b = identifier(second) else { return false }
-        return a.isEqual(b)
-    }
-
-    // Writes `data` to `url` in 4 MB chunks with cancellation checks.
-    private func writeInChunks(data: Data, to url: URL, cancel: CancelToken, progress: @escaping (Double) -> Void) throws {
-        if !FileManager.default.createFile(atPath: url.path, contents: nil) {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES),
-                          userInfo: [NSLocalizedDescriptionKey: "Could not create \(url.lastPathComponent)."])
-        }
-        let fh = try FileHandle(forWritingTo: url)
-        defer { try? fh.close() }
-
-        let chunkSize = 4 * 1024 * 1024
-        var offset = 0
-        while offset < data.count {
-            if cancel.isCancelled { throw CancellationError() }
-            let end = min(offset + chunkSize, data.count)
-            fh.write(data[offset..<end])
-            offset = end
-            progress(Double(offset) / Double(data.count))
-        }
-        try fh.synchronize()
-    }
-
-    // Writes an edited CSO. Its blocks can't be changed where they are, so
-    // one that's saved over the original is put together in a temporary file
-    // on the same disk, and swapped in once it's complete.
-    private func writeCSO(
-        _ iso: PSPISOFile, from source: URL, to destination: URL, replacingSource: Bool,
-        cancel: CancelToken, progress: @escaping (Double) -> Void
-    ) throws {
-        guard replacingSource else {
-            try iso.writeCompressed(from: source, to: destination, progress: progress, isCancelled: { cancel.isCancelled })
-            return
-        }
-        // If the name is a link, it's the file behind it that's replaced.
-        let original = destination.resolvingSymlinksInPath()
-        let folder = try FileManager.default.url(
-            for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: original, create: true)
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let draft = folder.appendingPathComponent(original.lastPathComponent)
-        try iso.writeCompressed(from: source, to: draft, progress: progress, isCancelled: { cancel.isCancelled })
-        if cancel.isCancelled { throw CancellationError() }
-        _ = try FileManager.default.replaceItemAt(original, withItemAt: draft)
-    }
-
-    // Copies a file: as an instant clone where the file system can make one,
-    // otherwise in 4 MB chunks with cancellation checks.
-    private func copyInChunks(from source: URL, to destination: URL, cancel: CancelToken, progress: @escaping (Double) -> Void) throws {
-        try? FileManager.default.removeItem(at: destination)
-        if clonefile(source.path, destination.path, 0) == 0 {
-            progress(1)
-            return
-        }
-
-        let attrs = try FileManager.default.attributesOfItem(atPath: source.path)
-        let total = (attrs[.size] as? NSNumber)?.uint64Value ?? 0
-        let input = try FileHandle(forReadingFrom: source)
-        defer { try? input.close() }
-        if !FileManager.default.createFile(atPath: destination.path, contents: nil) {
-            throw NSError(domain: NSPOSIXErrorDomain, code: Int(EACCES),
-                          userInfo: [NSLocalizedDescriptionKey: "Could not create \(destination.lastPathComponent)."])
-        }
-        let output = try FileHandle(forWritingTo: destination)
-        defer { try? output.close() }
-
-        var copied: UInt64 = 0
-        var reachedEnd = false
-        while !reachedEnd {
-            if cancel.isCancelled { throw CancellationError() }
-            // Each chunk is released before the next is read.
-            try autoreleasepool {
-                guard let chunk = try input.read(upToCount: 4 * 1024 * 1024), !chunk.isEmpty else {
-                    reachedEnd = true
-                    return
-                }
-                try output.write(contentsOf: chunk)
-                copied += UInt64(chunk.count)
-            }
-            if total > 0 { progress(min(1, Double(copied) / Double(total))) }
-        }
     }
 
     // MARK: - Artwork
@@ -723,7 +622,10 @@ struct ContentView: View {
         if slot.kind == .image { panel.allowedContentTypes = [.png] }
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try data.write(to: url, options: .atomic)
+                try SafeOutput.write(to: url) { draft in
+                    try SafeOutput.requireSpace(bytes: UInt64(data.count), at: draft)
+                    try data.write(to: draft)
+                }
             } catch {
                 errorMessage = "Could not save \(slot.section): \(error.localizedDescription)"
             }
@@ -738,7 +640,7 @@ struct ContentView: View {
     }
 
     private func replaceSection(_ slot: ArtworkSlot, from url: URL) {
-        guard game != nil else { return }
+        guard let game, !isSaving, !isConverting, trimRequest == nil else { return }
 
         let didStart = url.startAccessingSecurityScopedResource()
         defer { if didStart { url.stopAccessingSecurityScopedResource() } }
@@ -746,19 +648,26 @@ struct ContentView: View {
         // An ordinary video, GIF or sound is turned into the PSP's kind
         // first. Only a file that's already of that kind goes in as it is.
         if slot.kind != .image, !isReadyMade(url, for: slot) {
-            convert(url, for: slot)
+            trimRequest = TrimRequest(url: url, slot: slot)
             return
         }
 
         do {
-            place(try Data(contentsOf: url), in: slot)
+            if slot.kind == .image {
+                let current = game.sections[slot.section] ?? Data()
+                let size = PNGInspector.dimensions(current) ?? slot.imageSize
+                let png = try ArtworkImage.png(from: url, width: size.width, height: size.height)
+                place(png, in: slot)
+            } else {
+                place(try Data(contentsOf: url), in: slot)
+            }
         } catch {
             errorMessage = "Could not read replacement file: \(error.localizedDescription)"
         }
     }
 
     private func place(_ data: Data, in slot: ArtworkSlot) {
-        guard var updated = game else { return }
+        guard var updated = game, updated.sections[slot.section] != data else { return }
         do {
             try check(data, for: slot, replacing: updated.sections[slot.section] ?? Data())
         } catch {
@@ -786,7 +695,7 @@ struct ContentView: View {
     // Converts the file at `url` into what `slot` holds, in the background.
     // A video headed for the animated icon brings its sound along as the
     // music.
-    private func convert(_ url: URL, for slot: ArtworkSlot) {
+    private func convert(_ url: URL, for slot: ArtworkSlot, trim: VideoTrim) {
         let token = CancelToken()
         convertTaskToken = token
         convertProgress = 0
@@ -804,12 +713,12 @@ struct ContentView: View {
             let result: Result<(icon: Data?, music: Data?), Error>
             do {
                 if makesIcon {
-                    let icon = try await AnimatedIcon.make(from: url, progress: { report($0 * 0.75) }, isCancelled: isCancelled)
+                    let icon = try await AnimatedIcon.make(from: url, trim: trim, progress: { report($0 * 0.75) }, isCancelled: isCancelled)
                     // A GIF or a silent video simply has no sound to give.
-                    let music = try? await MenuMusic.make(from: url, progress: { report(0.75 + $0 * 0.25) }, isCancelled: isCancelled)
+                    let music = try? await MenuMusic.make(from: url, trim: trim, progress: { report(0.75 + $0 * 0.25) }, isCancelled: isCancelled)
                     result = .success((icon, music))
                 } else {
-                    result = .success((nil, try await MenuMusic.make(from: url, progress: report, isCancelled: isCancelled)))
+                    result = .success((nil, try await MenuMusic.make(from: url, trim: trim, progress: report, isCancelled: isCancelled)))
                 }
             } catch {
                 result = .failure(error)
@@ -867,12 +776,12 @@ struct ContentView: View {
                 )
             }
         case .video:
-            guard let size = PMFInspector.dimensions(data) else { throw PBPError.notAPMF }
+            guard PMFInspector.isComplete(data), let size = PMFInspector.dimensions(data) else { throw PBPError.notAPMF }
             guard size.width == 144, size.height == 80 else {
                 throw PBPError.wrongVideoSize(width: size.width, height: size.height)
             }
         case .sound:
-            guard AT3Inspector.info(data) != nil else { throw PBPError.notAnAT3 }
+            guard AT3Inspector.isComplete(data) else { throw PBPError.notAnAT3 }
         }
     }
 }
@@ -896,6 +805,15 @@ private struct ArtworkSlot: Identifiable {
 
     var id: String { section }
 
+    // Empty slots use the game's standard menu dimensions.
+    var imageSize: (width: Int, height: Int) {
+        switch section {
+        case "PIC1.PNG": return (480, 272)
+        case "PIC0.PNG": return (310, 180)
+        default: return (144, 80)
+        }
+    }
+
     // The video and the music are extras, which a game can also have taken out.
     var isExtra: Bool { kind != .image }
 
@@ -904,7 +822,7 @@ private struct ArtworkSlot: Identifiable {
     var contentTypes: [UTType] {
         let own = UTType(filenameExtension: (section as NSString).pathExtension.lowercased()) ?? .data
         switch kind {
-        case .image: return [own]
+        case .image: return [.image]
         case .video: return [own] + AnimatedIcon.sourceTypes
         case .sound: return [own] + MenuMusic.sourceTypes
         }
@@ -923,7 +841,7 @@ private struct ArtworkSlot: Identifiable {
                 kind: .image,
                 title: "Game Icon",
                 format: "144 × 80 recommended",
-                detail: "The icon shown in the PSP's game list. This is the one everyone sees."
+                detail: "Shown in the PSP’s game list. Images are resized and center-cropped to fit."
             ),
             ArtworkSlot(
                 section: "PIC1.PNG",
@@ -939,14 +857,14 @@ private struct ArtworkSlot: Identifiable {
                 kind: .video,
                 title: "Animated Icon",
                 format: "MP4, MOV, GIF or PMF",
-                detail: "A short video that takes over from the icon while the game is highlighted. A video or GIF is converted, up to its first 15 seconds, and a video's sound becomes the music."
+                detail: "Choose up to 15 seconds from a video or GIF. A video’s sound can become the menu music."
             ),
             ArtworkSlot(
                 section: "SND0.AT3",
                 kind: .sound,
                 title: "Music",
                 format: "WAV, MP3, MP4 or AT3",
-                detail: "Music that plays while the game is highlighted. A sound file, or the sound of a video, is converted, up to its first 15 seconds."
+                detail: "Choose up to 15 seconds from a song or video. Click play to hear the converted music."
             ),
         ],
         [
@@ -1015,8 +933,7 @@ private struct ArtworkRow: View {
         .padding(.vertical, 18)
     }
 
-    // The image, or a symbol standing for the video or the music, which the
-    // Mac can't play. It's also where a replacement file can be dropped.
+    // Each preview doubles as a drop target.
     private var preview: some View {
         ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1028,6 +945,10 @@ private struct ArtworkRow: View {
                     .aspectRatio(contentMode: .fit)
                     .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
                     .padding(5)
+            } else if !data.isEmpty, slot.kind == .video {
+                PMFPreview(data: data)
+            } else if !data.isEmpty, slot.kind == .sound {
+                MusicPreview(data: data)
             } else if !data.isEmpty {
                 Image(systemName: symbol)
                     .font(.system(size: 30))
@@ -1070,7 +991,7 @@ private struct ArtworkRow: View {
 
     private var dropPrompt: String {
         switch slot.kind {
-        case .image: return "Drop a PNG"
+        case .image: return "Drop an image"
         case .video: return "Drop a video or GIF"
         case .sound: return "Drop a sound or video"
         }

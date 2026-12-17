@@ -2,8 +2,7 @@
 //  CueSheet.swift
 //  EBOOT Studio
 //
-//  Minimal .cue parser sufficient for feeding the PSX converter.
-//  Ported from pop-fe/cue.py.
+//  CUE parsing and PSISO table of contents based on pop-fe (LGPL-2.1).
 //
 
 import Foundation
@@ -12,172 +11,167 @@ struct CueSheet {
     enum TrackMode: String {
         case mode1_2352 = "MODE1/2352"
         case mode2_2352 = "MODE2/2352"
-        case mode2_2336 = "MODE2/2336"
         case audio = "AUDIO"
 
-        init(raw: String) throws {
-            guard let m = TrackMode(rawValue: raw.uppercased()) else {
-                throw CueError.unsupportedTrackMode(raw)
-            }
-            self = m
-        }
+        var control: UInt8 { self == .audio ? 0x01 : 0x41 }
     }
 
     struct Track {
-        var number: Int
-        var mode: TrackMode
-        var fileURL: URL
-        // startSector for INDEX 01, keyed by index number (0 for pre-gap, 1 for main)
-        var indexSectors: [Int: Int]
+        let number: Int
+        let mode: TrackMode
+        let file: Int
+        var index00: Int?
+        var index01: Int?
+        var pregap: Int?
     }
 
-    var tracks: [Track]
+    var files: [URL] = []
+    var tracks: [Track] = []
 
-    // The image is the single BIN file that backs the first track. All tracks
-    // in a typical PSX rip share the same BIN.
-    var primaryImageURL: URL {
-        tracks.first?.fileURL ?? URL(fileURLWithPath: "/dev/null")
+    var hasAudio: Bool { tracks.contains { $0.mode == .audio } }
+    // PSISO's ATRAC entry zero is track 2, followed by each successive
+    // audio track. Preserve raw CD audio for layouts with extra data tracks.
+    var canEncodeAudio: Bool { hasAudio && tracks.dropFirst().allSatisfy { $0.mode == .audio } }
+
+    // CUE names are metadata, never permission to open a path. Keep the
+    // original security-scoped URL of each explicitly selected file.
+    func orderedImages(_ selected: [URL]) throws -> [URL] {
+        var paths: [String: [URL]] = [:]
+        var names: [String: [URL]] = [:]
+        for url in selected {
+            let aliases = url.pathExtension.lowercased() == "ecm" ? [url, url.deletingPathExtension()] : [url]
+            for alias in aliases {
+                paths[alias.standardizedFileURL.path.lowercased(), default: []].append(url)
+                names[alias.lastPathComponent.lowercased(), default: []].append(url)
+            }
+        }
+        var result: [URL] = []
+        var used: Set<URL> = []
+        for file in files {
+            let candidates = paths[file.path.lowercased()] ?? names[file.lastPathComponent.lowercased()]
+            guard let candidates, let candidate = candidates.first else {
+                throw CueError.missingReferencedFile(file.lastPathComponent)
+            }
+            guard candidates.count == 1, used.insert(candidate).inserted else {
+                throw CueError.malformed("Cannot uniquely match \(file.lastPathComponent) to a selected image.")
+            }
+            result.append(candidate)
+        }
+        if let unused = selected.first(where: { !used.contains($0) }) {
+            throw CueError.malformed("\(unused.lastPathComponent) is not listed in this CUE. Select only this disc’s files.")
+        }
+        return result
     }
 }
 
 enum CueError: LocalizedError {
-    case unsupportedTrackMode(String)
+    case unsupported(String)
     case malformed(String)
     case missingReferencedFile(String)
 
     var errorDescription: String? {
         switch self {
-        case .unsupportedTrackMode(let m): return "Unsupported CUE track mode \(m)."
-        case .malformed(let line): return "Malformed CUE line: \(line)."
-        case .missingReferencedFile(let name): return "CUE references file that could not be found: \(name)."
+        case .unsupported(let item):
+            return "Unsupported CUE layout (\(item)). Use a raw 2352-byte BIN/CUE rip."
+        case .malformed(let reason):
+            return "Invalid CUE. \(reason)"
+        case .missingReferencedFile(let name):
+            return "Add \(name) to this disc. It is referenced by the CUE."
         }
     }
 }
 
 enum CueParser {
     static func parse(url cueURL: URL) throws -> CueSheet {
-        let data = try Data(contentsOf: cueURL)
-        var contents = decodeText(data)
-        if contents.hasPrefix("\u{FEFF}") { contents.removeFirst() }
-        let cueDir = cueURL.deletingLastPathComponent()
+        var text = decodeText(try Data(contentsOf: cueURL))
+        if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
+        let folder = cueURL.deletingLastPathComponent()
+        var sheet = CueSheet()
 
-        var tracks: [CueSheet.Track] = []
-        var currentFileURL: URL?
-        var currentTrack: CueSheet.Track?
-
-        for rawLine in contents.components(separatedBy: .newlines) {
-            let trimmed = trim(rawLine)
-            if trimmed.isEmpty { continue }
-            let upper = trimmed.uppercased()
-
-            if upper.hasPrefix("FILE ") {
-                let body = String(trimmed.dropFirst(5))
-                let name = extractQuoted(body)
-                let resolved = resolveFile(name: name, cueDir: cueDir)
-                currentFileURL = resolved
-            } else if upper.hasPrefix("TRACK ") {
-                if let prev = currentTrack { tracks.append(prev) }
-                let body = String(trimmed.dropFirst(6))
-                let parts = body.split(whereSeparator: { $0 == " " || $0 == "\t" })
-                guard parts.count >= 2, let num = Int(parts[0]) else {
-                    throw CueError.malformed(trimmed)
+        for row in text.split(whereSeparator: \.isNewline) {
+            let tokens = row.split(whereSeparator: \.isWhitespace)
+            guard let keyword = tokens.first else { continue }
+            let issue = CueError.malformed(String(row.prefix(120)))
+            switch keyword.uppercased() {
+            case "FILE":
+                guard tokens.count >= 3, sheet.files.count < 99,
+                      sheet.files.isEmpty || sheet.tracks.last?.file == sheet.files.count - 1 else { throw issue }
+                guard tokens.last?.uppercased() == "BINARY" else { throw CueError.unsupported(String(row.prefix(120))) }
+                let range = keyword.endIndex..<tokens[tokens.count - 1].startIndex
+                var name = String(row[range]).trimmingCharacters(in: .whitespaces)
+                if name.hasPrefix("\"") {
+                    guard name.count > 2, name.hasSuffix("\"") else { throw issue }
+                    name = String(name.dropFirst().dropLast())
                 }
-                let mode = try CueSheet.TrackMode(raw: String(parts[1]))
-                guard let file = currentFileURL else {
-                    throw CueError.malformed("TRACK appeared before FILE")
+                guard !name.isEmpty, !name.contains("\0") else { throw issue }
+                name = name.replacingOccurrences(of: "\\", with: "/")
+                sheet.files.append(URL(fileURLWithPath: name, isDirectory: false, relativeTo: folder).standardizedFileURL)
+            case "TRACK":
+                guard tokens.count == 3, !sheet.files.isEmpty,
+                      let number = Int(tokens[1]), number == sheet.tracks.count + 1, number <= 99 else { throw issue }
+                guard let mode = CueSheet.TrackMode(rawValue: tokens[2].uppercased()) else {
+                    throw CueError.unsupported(String(tokens[2]))
                 }
-                currentTrack = CueSheet.Track(
-                    number: num,
-                    mode: mode,
-                    fileURL: file,
-                    indexSectors: [:]
-                )
-            } else if upper.hasPrefix("INDEX ") {
-                let body = String(trimmed.dropFirst(6))
-                let parts = body.split(whereSeparator: { $0 == " " || $0 == "\t" })
-                guard parts.count >= 2, let idx = Int(parts[0]) else {
-                    throw CueError.malformed(trimmed)
+                guard number != 1 || mode != .audio else { throw CueError.unsupported("audio-only disc") }
+                sheet.tracks.append(.init(number: number, mode: mode, file: sheet.files.count - 1))
+            case "INDEX", "PREGAP":
+                guard let index = sheet.tracks.indices.last,
+                      sheet.tracks[index].file == sheet.files.count - 1 else { throw issue }
+                let track = sheet.tracks[index]
+                if keyword.uppercased() == "PREGAP" {
+                    guard tokens.count == 2, track.pregap == nil, track.index00 == nil, track.index01 == nil else {
+                        throw issue
+                    }
+                    sheet.tracks[index].pregap = try frames(tokens[1])
+                } else {
+                    guard tokens.count == 3, let point = Int(tokens[1]), track.index01 == nil else { throw issue }
+                    switch point {
+                    case 0 where track.index00 == nil && track.pregap == nil:
+                        sheet.tracks[index].index00 = try frames(tokens[2])
+                    case 1:
+                        let start = try frames(tokens[2])
+                        guard start >= (track.index00 ?? 0) else { throw issue }
+                        sheet.tracks[index].index01 = start
+                    default: throw CueError.unsupported(String(row.prefix(120)))
+                    }
                 }
-                let mmssff = parts[1].split(separator: ":")
-                guard mmssff.count == 3,
-                      let mm = Int(mmssff[0]),
-                      let ss = Int(mmssff[1]),
-                      let ff = Int(mmssff[2]) else {
-                    throw CueError.malformed(trimmed)
-                }
-                let sector = 75 * (mm * 60 + ss) + ff
-                currentTrack?.indexSectors[idx] = sector
+            case "REM", "TITLE", "PERFORMER", "CATALOG", "ISRC", "SONGWRITER", "CDTEXTFILE":
+                // Titles, performer, catalog numbers and REM comments are
+                // descriptive fields. They do not affect sector placement.
+                continue
+            default:
+                throw CueError.unsupported(String(row.prefix(120)))
             }
         }
-        if let last = currentTrack { tracks.append(last) }
-
-        if tracks.isEmpty {
-            throw CueError.malformed("No TRACK lines found in CUE.")
+        guard let last = sheet.tracks.last, last.file == sheet.files.count - 1 else {
+            throw CueError.malformed("Every FILE must include at least one TRACK.")
         }
-        return CueSheet(tracks: tracks)
+        for track in sheet.tracks where track.index01 == nil {
+            throw CueError.malformed("Track \(track.number) has no INDEX 01.")
+        }
+        return sheet
+    }
+
+    private static func frames(_ text: Substring) throws -> Int {
+        let parts = text.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 3, let m = Int(parts[0]), (0..<100).contains(m),
+              let s = Int(parts[1]), (0..<60).contains(s),
+              let f = Int(parts[2]), (0..<75).contains(f) else {
+            throw CueError.malformed("Invalid timestamp \(text).")
+        }
+        return (m * 60 + s) * 75 + f
     }
 
     private static func decodeText(_ data: Data) -> String {
-        // Detect UTF-16 by BOM.
-        if data.count >= 2 {
-            if data[0] == 0xFF && data[1] == 0xFE {
-                return String(data: data, encoding: .utf16LittleEndian) ?? String(data: data, encoding: .windowsCP1252) ?? ""
-            }
-            if data[0] == 0xFE && data[1] == 0xFF {
-                return String(data: data, encoding: .utf16BigEndian) ?? String(data: data, encoding: .windowsCP1252) ?? ""
-            }
-        }
-        // Heuristic: if every other byte is 0, treat as UTF-16 LE without BOM.
+        if data.starts(with: [0xff, 0xfe]) { return String(data: data, encoding: .utf16LittleEndian) ?? "" }
+        if data.starts(with: [0xfe, 0xff]) { return String(data: data, encoding: .utf16BigEndian) ?? "" }
         if data.count >= 8 {
-            var zeros = 0
             let sample = min(data.count, 256)
-            for i in stride(from: 1, to: sample, by: 2) where data[i] == 0 { zeros += 1 }
-            if Double(zeros) / Double(sample / 2) > 0.8 {
-                return String(data: data, encoding: .utf16LittleEndian) ?? String(data: data, encoding: .windowsCP1252) ?? ""
+            let zeros = stride(from: 1, to: sample, by: 2).filter { data[$0] == 0 }.count
+            if Double(zeros) / Double(sample / 2) > 0.8, let text = String(data: data, encoding: .utf16LittleEndian) {
+                return text
             }
         }
-        // Try UTF-8, then fall back to Windows-1252 (which never fails).
-        if let s = String(data: data, encoding: .utf8) { return s }
-        return String(data: data, encoding: .windowsCP1252) ?? ""
-    }
-
-    private static func trim(_ s: String) -> String {
-        var start = s.startIndex
-        var end = s.endIndex
-        let bad: Set<Character> = [" ", "\t", "\r", "\n", "\""]
-        while start < end, bad.contains(s[start]) { start = s.index(after: start) }
-        while end > start, bad.contains(s[s.index(before: end)]) { end = s.index(before: end) }
-        return String(s[start..<end])
-    }
-
-    // "filename.bin" BINARY -> filename.bin
-    private static func extractQuoted(_ body: String) -> String {
-        let trimmed = body.trimmingCharacters(in: .whitespaces)
-        // Quoted filename: keep everything between the first and last quote.
-        if trimmed.first == "\"", let closing = trimmed.range(of: "\"", options: .backwards),
-           closing.lowerBound > trimmed.startIndex {
-            let start = trimmed.index(after: trimmed.startIndex)
-            return String(trimmed[start..<closing.lowerBound])
-        }
-        // Unquoted: strip the trailing filetype keyword if present.
-        if let space = trimmed.range(of: " ", options: .backwards) {
-            return String(trimmed[..<space.lowerBound]).trimmingCharacters(in: .whitespaces)
-        }
-        return trimmed
-    }
-
-    private static func resolveFile(name: String, cueDir: URL) -> URL {
-        // Try exact filename in CUE's directory first, then fall back to absolute.
-        let candidate = cueDir.appendingPathComponent(name)
-        if FileManager.default.fileExists(atPath: candidate.path) {
-            return candidate
-        }
-        // Case-insensitive lookup in the directory (CUEs commonly use different casing).
-        if let entries = try? FileManager.default.contentsOfDirectory(atPath: cueDir.path) {
-            for entry in entries where entry.compare(name, options: .caseInsensitive) == .orderedSame {
-                return cueDir.appendingPathComponent(entry)
-            }
-        }
-        return URL(fileURLWithPath: name)
+        return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .windowsCP1252) ?? ""
     }
 }

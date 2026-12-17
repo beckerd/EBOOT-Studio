@@ -24,6 +24,7 @@ struct PBPFile: Equatable {
     ]
 
     var version: UInt32
+    private var headerPadding: Data
     var sections: [String: Data]
 
     init(url: URL) throws {
@@ -41,46 +42,42 @@ struct PBPFile: Equatable {
 
         self.version = data.readUInt32LE(at: 4)
 
-        var offsets: [Int] = []
-        offsets.reserveCapacity(8)
-        for i in 0..<8 {
-            offsets.append(Int(data.readUInt32LE(at: 8 + i * 4)))
-        }
-
-        var parsed: [String: Data] = [:]
-        for i in 0..<8 {
-            let start = offsets[i]
-            let end = i < 7 ? offsets[i + 1] : data.count
-            if start >= 0, start <= end, end <= data.count, end > start {
-                let range = data.startIndex.advanced(by: start)..<data.startIndex.advanced(by: end)
-                parsed[PBPFile.sectionNames[i]] = data.subdata(in: range)
-            } else {
-                parsed[PBPFile.sectionNames[i]] = Data()
+        // Equal offsets describe an empty section. A backwards offset or
+        // one outside the payload would silently drop data on the next save.
+        var offsets = [Int]()
+        for (index, name) in Self.sectionNames.enumerated() {
+            let offset = Int(data.readUInt32LE(at: 8 + index * 4))
+            guard offset >= (offsets.last ?? Self.headerSize), offset <= data.count else {
+                throw PBPError.invalidHeader("The PBP has an invalid offset for \(name). The file may be incomplete.")
             }
+            offsets.append(offset)
+        }
+        offsets.append(data.count)
+        headerPadding = data.subdata(in: data.startIndex + Self.headerSize..<data.startIndex + offsets[0])
+        var parsed: [String: Data] = [:]
+        for (index, name) in Self.sectionNames.enumerated() {
+            let start = data.startIndex + offsets[index]
+            let end = data.startIndex + offsets[index + 1]
+            parsed[name] = data.subdata(in: start..<end)
         }
         self.sections = parsed
     }
 
-    func serialize() -> Data {
-        var output = Data()
-        output.reserveCapacity(PBPFile.headerSize + sections.values.reduce(0) { $0 + $1.count })
-
-        output.append(PBPFile.magic)
-        output.appendUInt32LE(version)
-
-        var current = UInt32(PBPFile.headerSize)
-        for name in PBPFile.sectionNames {
-            output.appendUInt32LE(current)
-            current += UInt32(sections[name]?.count ?? 0)
-        }
-
-        for name in PBPFile.sectionNames {
-            if let data = sections[name] {
-                output.append(data)
+    // Stream the sections directly to the draft without allocating a second
+    // copy of the entire game. Only the section starts are 32-bit fields.
+    func serializedParts() throws -> [Data] {
+        var header = PBPFile.magic
+        header.appendUInt32LE(version)
+        var offset = PBPFile.headerSize + headerPadding.count
+        let parts = PBPFile.sectionNames.map { sections[$0] ?? Data() }
+        for part in parts {
+            guard let start = UInt32(exactly: offset) else {
+                throw PBPError.invalidHeader("The edited game is too large for PBP section offsets.")
             }
+            header.appendUInt32LE(start)
+            offset += part.count
         }
-
-        return output
+        return [header, headerPadding] + parts
     }
 }
 
@@ -101,18 +98,18 @@ enum PBPError: LocalizedError {
         case .dimensionMismatch(let ew, let eh, let gw, let gh):
             return "Replacement image must be \(ew)×\(eh) pixels, but this one is \(gw)×\(gh)."
         case .notAPMF:
-            return "The dropped file is not a PMF video."
+            return "The file is incomplete or isn't a PMF video."
         case .wrongVideoSize(let width, let height):
             return "An animated icon must be 144×80 pixels, but this video is \(width)×\(height)."
         case .notAnAT3:
-            return "The dropped file is not ATRAC3 audio (.at3)."
+            return "The file is incomplete or isn't ATRAC3 audio (.at3)."
         }
     }
 }
 
 // PNG header parsing: signature is 8 bytes, followed by the IHDR chunk that
 // stores width and height as big-endian UInt32 at bytes 16 and 20.
-enum PNGInspector {
+nonisolated enum PNGInspector {
     static let signature = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
 
     static func isPNG(_ data: Data) -> Bool {
@@ -133,17 +130,32 @@ enum PNGInspector {
 // stream has a 16-byte entry from 0x82 on. A video stream's ID is 0xE0 or
 // above, and bytes 12 and 13 of its entry give its width and height in units
 // of 16 pixels.
-enum PMFInspector {
+nonisolated enum PMFInspector {
     static let signature = Data("PSMF".utf8)
 
     static func isPMF(_ data: Data) -> Bool {
         return data.count >= 0x82 && data.prefix(4) == signature
     }
 
+    // Check the complete file before replacing an icon. Bytes 8–15 give the
+    // offset and length of the MPEG stream, stored in 2048-byte packs.
+    static func isComplete(_ data: Data) -> Bool {
+        guard isPMF(data) else { return false }
+        let offset = Int(data.readUInt32BE(at: 8))
+        let length = Int(data.readUInt32BE(at: 12))
+        return offset >= 0x82 + streamCount(in: data) * 16
+            && length >= 2048 && offset + length <= data.count
+            && data.readUInt32BE(at: offset) == 0x000001BA
+            && dimensions(data) != nil
+    }
+
+    private static func streamCount(in data: Data) -> Int {
+        Int(data[data.startIndex + 0x80]) << 8 | Int(data[data.startIndex + 0x81])
+    }
+
     static func dimensions(_ data: Data) -> (width: Int, height: Int)? {
         guard isPMF(data) else { return nil }
-        let streamCount = Int(data[data.startIndex + 0x80]) << 8 | Int(data[data.startIndex + 0x81])
-        for index in 0..<streamCount {
+        for index in 0..<streamCount(in: data) {
             let entry = data.startIndex + 0x82 + index * 16
             guard entry + 16 <= data.endIndex else { return nil }
             if data[entry] & 0xF0 == 0xE0 {
@@ -167,45 +179,82 @@ enum PMFInspector {
 // codecs: ATRAC3 by the format tag 0x0270, ATRAC3plus by the "extensible" tag
 // 0xFFFE with ATRAC3plus's identifier after it. A "fact" chunk counts the
 // samples.
-enum AT3Inspector {
+nonisolated enum AT3Inspector {
     private static let atrac3plus = Data([
         0xBF, 0xAA, 0x23, 0xE9, 0x58, 0xCB, 0x71, 0x44, 0xA1, 0x19, 0xFF, 0xFA, 0x01, 0xE4, 0xCE, 0x62,
     ])
 
-    // The codec's name and the sound's length in seconds, or nil if the data
-    // isn't ATRAC3 audio.
+    // The type check also runs on a short prefix of a potentially large file.
     static func info(_ data: Data) -> (codec: String, duration: TimeInterval?)? {
+        guard let sound = parse(data, requirePayload: false) else { return nil }
+        return (sound.codec, sound.duration)
+    }
+
+    // A complete import needs the declared RIFF and audio data in full.
+    static func isComplete(_ data: Data) -> Bool {
+        parse(data, requirePayload: true) != nil
+    }
+
+    struct Sound {
+        let codec: String
+        let duration: TimeInterval?
+        let channels: Int
+        let rate: Int
+        let frameSize: Int
+        let extra: Data?
+        let offset: Int
+        let length: Int
+        let samples: Int?
+        let firstSample: Int
+    }
+
+    static func parse(_ data: Data, requirePayload: Bool = true) -> Sound? {
         guard data.count >= 12, data.prefix(4) == Data("RIFF".utf8),
               data.subdata(in: data.startIndex + 8..<data.startIndex + 12) == Data("WAVE".utf8) else { return nil }
+        let riffEnd = 8 + Int(data.readUInt32LE(at: 4))
+        if requirePayload && riffEnd > data.count { return nil }
+        let limit = requirePayload ? riffEnd : data.count
         var codec: String?
+        var channels = 0
+        var firstSample = 0
+        var soundOffset = 0
+        var extra: Data?
         var sampleRate = 0
         var bytesPerSecond = 0
+        var frameSize = 0
         var samples: Int?
         var soundSize: Int?
 
         var position = 12
-        while position + 8 <= data.count {
+        while position + 8 <= limit {
             let start = data.startIndex + position
             let name = data.subdata(in: start..<start + 4)
             let size = Int(data.readUInt32LE(at: position + 4))
             let body = position + 8
-            if name == Data("fmt ".utf8), size >= 16, body + size <= data.count {
+            if name == Data("fmt ".utf8), size >= 16, body + size <= limit {
+                channels = Int(data.readUInt16LE(at: body + 2))
                 sampleRate = Int(data.readUInt32LE(at: body + 4))
                 bytesPerSecond = Int(data.readUInt32LE(at: body + 8))
+                frameSize = Int(data.readUInt16LE(at: body + 12))
                 switch data.readUInt16LE(at: body) {
                 case 0x0270:
                     codec = "ATRAC3"
+                    if size >= 32, data.readUInt16LE(at: body + 16) == 14 {
+                        extra = data.subdata(in: data.startIndex + body + 18..<data.startIndex + body + 32)
+                    }
                 case 0xFFFE where size >= 40
                     && data.subdata(in: data.startIndex + body + 24..<data.startIndex + body + 40) == atrac3plus:
                     codec = "ATRAC3plus"
                 default:
                     return nil
                 }
-            } else if name == Data("fact".utf8), size >= 4, body + 4 <= data.count {
+            } else if name == Data("fact".utf8), size >= 4, body + 4 <= limit {
                 samples = Int(data.readUInt32LE(at: body))
+                if size >= 8, body + 8 <= limit { firstSample = Int(data.readUInt32LE(at: body + 4)) }
             } else if name == Data("data".utf8) {
-                // The sound itself, which runs to the end of the file.
-                soundSize = min(size, data.count - body)
+                if requirePayload && body + size > limit { return nil }
+                soundOffset = body
+                soundSize = min(size, limit - body)
                 break
             }
             // Chunks start on even offsets.
@@ -213,17 +262,24 @@ enum AT3Inspector {
         }
 
         guard let codec else { return nil }
+        if requirePayload {
+            guard let soundSize, soundSize > 0, (8...2048).contains(frameSize),
+                  (1...2).contains(channels), codec != "ATRAC3" || extra != nil,
+                  soundSize % frameSize == 0, sampleRate > 0 else { return nil }
+        }
+        var duration: TimeInterval?
         if let samples, sampleRate > 0 {
-            return (codec, TimeInterval(samples) / TimeInterval(sampleRate))
+            duration = TimeInterval(samples) / TimeInterval(sampleRate)
+        } else if let soundSize, bytesPerSecond > 0 {
+            duration = TimeInterval(soundSize) / TimeInterval(bytesPerSecond)
         }
-        if let soundSize, bytesPerSecond > 0 {
-            return (codec, TimeInterval(soundSize) / TimeInterval(bytesPerSecond))
-        }
-        return (codec, nil)
+        return Sound(codec: codec, duration: duration, channels: channels, rate: sampleRate,
+                     frameSize: frameSize, extra: extra, offset: soundOffset, length: soundSize ?? 0,
+                     samples: samples, firstSample: firstSample)
     }
 }
 
-extension Data {
+nonisolated extension Data {
     func readUInt16LE(at offset: Int) -> UInt16 {
         let base = startIndex.advanced(by: offset)
         return UInt16(self[base]) | (UInt16(self[base + 1]) << 8)

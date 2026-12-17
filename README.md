@@ -15,16 +15,19 @@ The code for EBOOT Studio was written by Claude Fable 5, Anthropic's AI model. I
 ## Features
 <img width="500" alt="Screenshot 2026-08-15 at 6 58 19 PM" src="https://github.com/user-attachments/assets/a0faeea8-d848-4a8c-b882-9aa03aff782b" />
 
-- **Edit an existing PBP, ISO, or CSO** — open any `EBOOT.PBP`, PSP game ISO, or CSO and:
-  - Replace the game icon (`ICON0.PNG`), menu background (`PIC1.PNG`), and info panel (`PIC0.PNG`)
-  - Add, replace, or remove the animated icon (`ICON1.PMF`): drop an MP4, MOV, or GIF and it's converted to the PSP's 144 × 80 PMF video, or use a ready-made PMF as it is
-  - Add, replace, or remove the menu music (`SND0.AT3`): drop a WAV, MP3, or M4A, or a video to use its sound, and it's converted to ATRAC3, or use a ready-made AT3 as it is. A video dropped on the animated icon brings its sound along as the music
+- **Edit an existing PBP, ISO, or CSO**
+  - Replace the game icon (`ICON0.PNG`), background (`PIC1.PNG`), or info panel (`PIC0.PNG`). The editor rotates, resizes, and center-crops images to fit the original artwork. Empty slots use 144 × 80, 480 × 272, and 310 × 180 pixels respectively.
+  - Add, replace, or remove the animated icon (`ICON1.PMF`). Use an MP4, MOV, GIF, or a ready-made 144 × 80 PMF.
+  - Add, replace, or remove the music (`SND0.AT3`). Use a WAV, MP3, M4A, the sound from a video, or a ready-made AT3.
+  - Choose the start and length of a clip, preview it, then click **Use Clip**. New clips can be up to 15 seconds long. When a video supplies both the icon and the music, both use the same selection. The app asks before replacing existing music.
+  - Click the play buttons to preview the actual animated icon and music before saving. Previews loop. Music previews cover the first two minutes of longer tracks. Ready-made PMF and AT3 files are kept as supplied.
+  - Rename the title shown on the PSP (`PARAM.SFO`) and export the existing images, video, and music.
 
-  Converted video and music use the first 15 seconds of the file, which keeps the two together under the roughly 500 kB the PSP's menu is reported to play.
-  - Rename the title shown on the PSP (`PARAM.SFO`)
-  - Export the existing images, video, and music
+  The app warns when the icon and music together exceed about 500 kB, which can prevent playback in the PSP menu. It checks PBP section offsets on open and asks before discarding edits on **Start Over**, window close, or quit.
 
-  ISOs are patched rather than rebuilt: save over the original and only the changed files are rewritten, or save under a new name to get a patched copy. A CSO stays a CSO: it's written out again with only the changed blocks recompressed.
+  Saves and conversions check available space and use a temporary file on the destination disk. Compressed sizes vary, so conversion also checks space as it runs. The app replaces the destination only after writing finishes. If you cancel before replacement, the existing file stays intact. If another window saved the same game, reopen it before overwriting it.
+
+  ISO edits use a clone when the file system supports it. On other volumes, allow enough free space for a full copy. CSOs stay compressed, with only the changed blocks recompressed.
 
 
 <img width="500" alt="Screenshot 2026-08-15 at 7 18 17 PM" src="https://github.com/user-attachments/assets/41a96921-e70c-4178-a8b3-a616d45cb057" />
@@ -32,20 +35,22 @@ The code for EBOOT Studio was written by Claude Fable 5, Anthropic's AI model. I
 
 - **Convert PSX → PSP** — turn a PS1 disc rip into a ready-to-use `EBOOT.PBP`:
   - BIN/CUE, CloneCD (CCD/IMG/SUB), plain ISO/IMG, and ECM-compressed images
-  - Multi-track rips split across several BIN files
+  - For a multi-track rip, select the CUE and all its BIN files together. The converter follows the CUE's file order, track positions, and gaps. Without a CUE, split images are joined as one track in filename order.
+  - CUE support covers raw 2352-byte MODE1 and MODE2 data, AUDIO tracks, INDEX 00/01, and PREGAP. The converter flags missing files and unsupported layouts.
+  - With one data track followed by audio tracks, **Include ATRAC3 for CD audio** adds encoded tracks alongside the raw sectors. Turn it off for raw audio only. Games and firmware can differ in CD audio playback.
   - Multi-disc games (up to 5 discs in one EBOOT)
-  - LibCrypt subchannel injection from `.sub` files
+  - Q subchannel data from compatible `.sub` files. If the data exceeds the space available in the disc header, conversion stops and shows how much fits. Remove the SUB only if the game can run without it.
   - Optional swap of the POPS launch splash for the classic PlayStation boot screen
 
 
 ## Download
 
-Grab `EBOOT Studio.app` from the [Releases](../../releases) page. The app is signed and notarized, so it runs out of the box on both Apple Silicon and Intel Macs.
+Grab `EBOOT Studio.app` from the [Releases](../../releases) page. EBOOT Studio 1.1 requires macOS 26.5 or later on Apple Silicon or Intel.
 
 ## Usage
 
 1. Launch the app and drop your disc files (or an `EBOOT.PBP`, PSP ISO, or CSO) anywhere on the window.
-2. For conversions: set the title and disc ID, pick an opening screen, and hit **Convert…**.
+2. For conversions, set the title and disc ID, pick an opening screen, and hit **Convert…**.
 3. Copy the resulting `EBOOT.PBP` to your PSP at `PSP/GAME/<anything>/EBOOT.PBP`. Edited ISOs and CSOs go in the `ISO` folder as usual.
 
 Games converted this way run under POPS, Sony's official PS1 emulator, on a PSP with custom firmware.
@@ -53,6 +58,14 @@ Games converted this way run under POPS, Sony's official PS1 emulator, on a PSP 
 ## Building
 
 Open `EBOOT Studio.xcodeproj` in Xcode and build the *EBOOT Studio* target. No package dependencies. The project has no development team configured — select your own team under *Signing & Capabilities* (or leave it empty and sign to run locally).
+
+To run the regression tests, select the *EBOOT Studio Tests* scheme and choose **Product → Test**, or run the following command from the repository root.
+
+```sh
+xcodebuild test -project 'EBOOT Studio.xcodeproj' -scheme 'EBOOT Studio Tests' -destination 'platform=macOS'
+```
+
+Tests use temporary files and synthetic disc images. They cover interrupted saves, conflicting edits, discard prompts, low disk space, PBP offsets, CUE track layout, audio encoding, preview decoding, trimming, and cropping.
 
 ## Legal
 
@@ -66,6 +79,7 @@ The bundled popstation template blobs (`Resources/_*.bin`) originate from the po
 - `unecm.c` by Neill Corlett (GPLv2) — the ECM decoder is a Swift port
 - The PSP homebrew community's documentation of the PBP and PSAR formats
 - [FFmpeg](https://ffmpeg.org) (LGPL-2.1+) — the ATRAC3 encoder is written against its decoder, and the format's tables come from it
+- [PPSSPP standalone ATRAC decoder](https://github.com/hrydgard/ppsspp/tree/e125f0007aa663a98cbe64de060fff2869d41044/ext/at3_standalone) — the editor uses the bundled FFmpeg-based ATRAC3 and ATRAC3plus decoders for music previews. See the [source and modification notice](EBOOT%20Studio/Resources/ATRAC-Notice.txt) and [LGPL](EBOOT%20Studio/Resources/LGPL-2.1.txt).
 - [atracdenc](https://github.com/dcherednik/atracdenc), [vgmstream](https://github.com/vgmstream/vgmstream), [pspautotests](https://github.com/hrydgard/pspautotests), and [PPSSPP](https://github.com/hrydgard/ppsspp) — what is known about the AT3 file around the sound comes from their sources and hardware tests
 - [pspbuild](https://github.com/ItsNoHax/pspbuild), [PSX2PSP-Reborn](https://github.com/hkmodd/PSX2PSP-Reborn), and [psp-game-preview-crop](https://github.com/robvagin/psp-game-preview-crop) (MIT) — their notes on the PMF container were the starting point for the animated icon writer, which was then matched byte for byte against a retail game's icon
 

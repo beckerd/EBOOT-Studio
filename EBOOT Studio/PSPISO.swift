@@ -26,6 +26,8 @@ struct PSPISOFile: Equatable {
 
     // Contents of each editable file, empty for those the image doesn't have.
     var sections: [String: Data]
+    // Swift shares unchanged Data with the editor until a section is replaced.
+    private var originalSections: [String: Data]
     // Whether the image is a CSO. It's saved in the form it was opened in.
     let isCompressed: Bool
 
@@ -41,11 +43,27 @@ struct PSPISOFile: Equatable {
             loaded[name] = try image.contents(of: name) ?? Data()
         }
         sections = loaded
+        originalSections = loaded
         isCompressed = cso != nil
     }
 
-    // Brings the plain ISO at `url` in line with `sections`. The image is read
-    // afresh, so it can be the file that was opened or a copy of it.
+    // A clone shares the existing data. Allow for changed sectors and the
+    // directory and volume metadata that are updated with them.
+    var patchSpace: UInt64 {
+        Self.sectionNames.reduce(0) { total, name in
+            guard sections[name] != originalSections[name] else { return total }
+            let changed = max(sections[name]?.count ?? 0, originalSections[name]?.count ?? 0)
+            return total + UInt64(((changed + 2047) / 2048 + 2) * 2048)
+        }
+    }
+
+    // Advance the baseline only after the draft has replaced the destination.
+    mutating func markSaved() {
+        originalSections = sections
+    }
+
+    // Patch a writable draft of the source. If any patch fails, the caller
+    // discards the draft and the original remains untouched.
     func write(to url: URL) throws {
         let handle = try FileHandle(forUpdating: url)
         defer { try? handle.close() }
@@ -68,16 +86,21 @@ struct PSPISOFile: Equatable {
         try cso.write(to: destination, progress: progress, isCancelled: isCancelled)
     }
 
-    // Stores every section that differs from what `image` holds, and takes
-    // out the files whose sections have been emptied.
     private func apply(to image: inout ISOImage) throws {
+        // A second window may have saved since this one opened. Check every
+        // section before the first write, including the ones we didn't edit.
         for name in PSPISOFile.sectionNames {
-            let current = try image.contents(of: name)
+            let current = try image.contents(of: name) ?? Data()
+            guard current == (originalSections[name] ?? Data()) else {
+                throw PSPISOError.sourceChanged
+            }
+        }
+        for name in PSPISOFile.sectionNames {
             let wanted = sections[name] ?? Data()
+            guard wanted != (originalSections[name] ?? Data()) else { continue }
             if wanted.isEmpty {
-                // A file that was empty all along is left where it is.
-                if let current, !current.isEmpty { try image.remove(name) }
-            } else if current != wanted {
+                try image.remove(name)
+            } else {
                 try image.store(wanted, as: name)
             }
         }
@@ -121,6 +144,7 @@ enum PSPISOError: LocalizedError {
     case notAnISO
     case notAPSPGame
     case damaged
+    case sourceChanged
     case unsupportedLayout(String)
     case tooLarge(String)
     case directoryFull(String)
@@ -134,6 +158,8 @@ enum PSPISOError: LocalizedError {
             return "This disc image doesn't contain a PSP game."
         case .damaged:
             return "The disc image is damaged or incomplete."
+        case .sourceChanged:
+            return "The disc image changed since you opened it. Reopen it before saving to avoid overwriting other edits."
         case .unsupportedLayout(let name):
             return "\(name) is stored in a way this app can't edit."
         case .tooLarge(let name):
@@ -310,7 +336,9 @@ private struct ISOImage {
         } else {
             // A new file needs a directory record. Make sure there's room for
             // one before writing anything.
-            _ = try gameDirectory(of: trees[0], adding: name, extent: 0, size: 0)
+            guard try gameDirectory(of: trees[0], adding: name, extent: 0, size: 0) != nil else {
+                throw PSPISOError.unsupportedLayout(name)
+            }
         }
 
         // The contents go in before any record changes, so appended data isn't
@@ -336,7 +364,11 @@ private struct ISOImage {
             } else {
                 // The PSP never reads the other trees, so a full directory
                 // there isn't worth failing the save over.
-                try? addRecord(for: name, extent: extent, size: UInt32(data.count), to: tree)
+                do {
+                    try addRecord(for: name, extent: extent, size: UInt32(data.count), to: tree)
+                } catch PSPISOError.directoryFull {
+                    continue
+                }
             }
         }
     }

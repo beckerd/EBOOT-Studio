@@ -39,7 +39,8 @@ nonisolated enum AT3Encoder {
     // A frame holds 1024 samples of each channel. In these two modes the
     // channels are coded apart, each in its own half of the frame.
     static let frameSamples = 1024
-    private static let unitSizes = [105: 152, 132: 192]
+    static let cdAudioUnitSize = 192
+    private static let unitSizes = [105: 152, 132: cdAudioUnitSize]
 
     // The whole SND0.AT3 for `samples`: 16-bit stereo at 44 100 Hz, left
     // before right. With `loops` the file asks to be played round and round.
@@ -51,11 +52,11 @@ nonisolated enum AT3Encoder {
 
         var sound = [UInt8]()
         sound.reserveCapacity(layout.frameCount * unitSize * 2)
-        try forEachFrame(of: samples, layout: layout) { frame, spectra in
+        try encodeFrames(layout: layout, unitSize: unitSize, read: { range in
+            Array(samples[(range.lowerBound * 2)..<(range.upperBound * 2)])
+        }) { frame, bytes in
             if isCancelled() { throw CancellationError() }
-            for spectrum in spectra {
-                sound += Plan(fitting: spectrum, into: unitSize * 8).soundUnit(size: unitSize)
-            }
+            sound += bytes
             progress(Double(frame + 1) / Double(layout.frameCount))
         }
         return Data(container(sound: sound, unitSize: unitSize, layout: layout))
@@ -77,7 +78,7 @@ nonisolated enum AT3Encoder {
         let firstSample: Int
         let loops: Bool
         // How many of the samples were given. The rest is silence.
-        private let given: Int
+        fileprivate let given: Int
 
         static let decoderDelay = 69
         // FFmpeg distrusts the length a file states once its frames come to
@@ -103,37 +104,38 @@ nonisolated enum AT3Encoder {
                 ? frameCount * frameSamples - Layout.decoderDelay - sampleCount
                 : frameSamples
         }
-
-        // The sample that belongs at `position`, counted from the sound's
-        // first. Around the sound is silence, for a looping one too: what
-        // a frame's coding spills into its neighbours then lands where
-        // nothing is played, instead of on the other side of the loop.
-        func sample(at position: Int, channel: Int, of samples: [Int16]) -> Float {
-            guard position >= 0, position < given else { return 0 }
-            return Float(samples[position * 2 + channel])
-        }
     }
 
-    // Hands over every frame's two spectra, left then right.
-    static func forEachFrame(of samples: [Int16], layout: Layout,
-                             _ body: (_ frame: Int, _ spectra: [[Float]]) throws -> Void) rethrows {
+    // Stream a track without buffering an entire CD's worth of samples.
+    // Read consecutive ranges of stereo pairs, and pad both ends with
+    // silence so the filter's overlap never wraps around the loop.
+    static func encodeFrames(layout: Layout, unitSize: Int,
+                             read: (Range<Int>) throws -> [Int16],
+                             write: (_ frame: Int, _ bytes: [UInt8]) throws -> Void) throws {
         var analyses = [Analysis(), Analysis()]
-        var block = [Float](repeating: 0, count: frameSamples)
         // The analysis below is 69 samples late itself, so it's fed that
         // much ahead: the decoder's own 69 are then all that's left. Before
         // the first frame comes one that isn't kept, which the first needs
         // for the half it shares with it.
         let ahead = Layout.decoderDelay - (layout.firstSample - frameSamples)
         for frame in -1..<layout.frameCount {
-            var spectra = [[Float]]()
+            let start = frame * frameSamples + ahead
+            let begin = max(0, start)
+            let end = min(start + frameSamples, layout.given)
+            let samples = begin < end ? try read(begin..<end) : []
+            guard samples.count == max(0, end - begin) * 2 else { throw AT3Error.noSound }
+            var bytes = [UInt8]()
             for channel in 0..<2 {
-                for index in 0..<frameSamples {
-                    block[index] = layout.sample(at: frame * frameSamples + index + ahead,
-                                                 channel: channel, of: samples)
+                var block = [Float](repeating: 0, count: frameSamples)
+                for index in 0..<(samples.count / 2) {
+                    block[begin - start + index] = Float(samples[index * 2 + channel])
                 }
-                spectra.append(analyses[channel].spectrum(of: block))
+                let spectrum = analyses[channel].spectrum(of: block)
+                if frame >= 0 {
+                    bytes += Plan(fitting: spectrum, into: unitSize * 8).soundUnit(size: unitSize)
+                }
             }
-            if frame >= 0 { try body(frame, spectra) }
+            if frame >= 0 { try write(frame, bytes) }
         }
     }
 

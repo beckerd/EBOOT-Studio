@@ -5,7 +5,7 @@
 //  PSX BIN/CUE -> PSP EBOOT.PBP converter.
 //  Ported from pop-fe/popstation.py (Ronnie Sahlberg, LGPLv2.1). Supports
 //  multi-disc EBOOTs (up to 5 discs) and LibCrypt subchannel injection.
-//  Audio tracks (CDDA) and magic-word hotfixes are not yet implemented.
+//  Supports BIN/CUE CD audio and PSP ATRAC3 track tables.
 //
 
 import Foundation
@@ -14,9 +14,7 @@ import CryptoKit
 
 struct PSXConversionOptions {
     struct Disc {
-        // One or more .bin/.img files. When multiple are provided (for
-        // multi-track PSX rips split into per-track BINs), they are streamed
-        // in the given order and treated as one contiguous disc image.
+        // Explicitly selected files. Preserve the supplied order without a CUE.
         var imageURLs: [URL]
         var discID: String     // e.g. "SLUS00000"
         // Optional pre-built TOC (e.g. from a .ccd). If nil, a fake single-track
@@ -25,6 +23,8 @@ struct PSXConversionOptions {
         // Optional subchannel blob (12 bytes per sector, Q subchannel).
         // If a raw CloneCD .sub was supplied, this must be pre-extracted.
         var subchannel: Data? = nil
+        var cue: CueSheet? = nil
+        var useRawAudio = false
     }
 
     var discs: [Disc]          // 1..5 discs; first disc's ID is the game ID
@@ -43,18 +43,67 @@ enum PSXConverter {
     static let psarAlign = 0x10000
     static let psisoAlign = 0x8000
     static let psarLeadInReserved = 0x100000
+    private static let audioFrameSize = 2 * AT3Encoder.cdAudioUnitSize
+    private static let bootBytes = PopstationBlobs.startDatHeader.count + PopstationBlobs.logoBuffer.count
+        + PopstationBlobs.startDatFooter.count
 
     // Progress: 0.0 ... 1.0
     static func convert(
         options: PSXConversionOptions,
+        isCancelled: () -> Bool = { false },
         progress: @escaping (Double, String) -> Void
     ) throws {
         progress(0.0, "Preparing…")
         guard !options.discs.isEmpty else { throw PSXConversionError.noDiscs }
         guard options.discs.count <= 5 else { throw PSXConversionError.tooManyDiscs }
 
-        // 0) Any .ecm inputs need to be decompressed to a temp file first.
+        if isCancelled() { throw CancellationError() }
+        for disc in options.discs {
+            if disc.imageURLs.contains(where: { SafeOutput.isSameFile($0, options.outputURL) }) {
+                throw PSXConversionError.overwritesInput
+            }
+        }
+
+        // Disc headers are patched after writing the disc data. Publish only
+        // once the last seek, write, sync and close have all succeeded.
+        try SafeOutput.write(to: options.outputURL, isCancelled: isCancelled) { draft in
+            guard FileManager.default.createFile(atPath: draft.path, contents: nil) else {
+                throw PSXConversionError.cannotWriteOutput
+            }
+            let out = try FileHandle(forWritingTo: draft)
+            do {
+                try writePBP(options: options, to: out, draft: draft, isCancelled: isCancelled, progress: progress)
+                try out.synchronize()
+                try out.close()
+            } catch {
+                try? out.close()
+                throw error
+            }
+        }
+        progress(1.0, "Done")
+    }
+
+    private static func writePBP(
+        options: PSXConversionOptions,
+        to out: FileHandle,
+        draft: URL,
+        isCancelled: () -> Bool,
+        progress: @escaping (Double, String) -> Void
+    ) throws {
+        // Match the selected URLs before giving decoded ECM images temporary names.
         var effectiveDiscs = options.discs
+        for (index, disc) in options.discs.enumerated() {
+            if let cue = disc.cue {
+                effectiveDiscs[index].imageURLs = try cue.orderedImages(disc.imageURLs)
+            }
+        }
+        // Each disc has a fixed 1 MiB header, at least one compressed block,
+        // and 16-byte trailing alignment. All subsequent discs start at 32 KiB.
+        let count = effectiveDiscs.count
+        let minimumPSAR = count * (psisoAlign + psarLeadInReserved) + 16 + bootBytes
+        try SafeOutput.requireSpace(bytes: UInt64(psarAlign + minimumPSAR), at: draft)
+
+        // 0) Any .ecm inputs need to be decompressed to a temp file first.
         var tempFilesToDelete: [URL] = []
         defer {
             for url in tempFilesToDelete { try? FileManager.default.removeItem(at: url) }
@@ -69,31 +118,25 @@ enum PSXConverter {
         }
         let ecmShare = ecmToDecode.isEmpty ? 0.0 : 0.40 / Double(ecmToDecode.count)
         for (order, ref) in ecmToDecode.enumerated() {
+            if isCancelled() { throw CancellationError() }
             let src = effectiveDiscs[ref.discIndex].imageURLs[ref.urlIndex]
             let baseProgress = Double(order) * ecmShare
             let discLabel = options.discs.count == 1 ? "Decompressing ECM" : "Decompressing ECM (disc \(ref.discIndex + 1))"
             progress(baseProgress, "\(discLabel) 0%")
             let tmp = FileManager.default.temporaryDirectory
                 .appendingPathComponent("psxswap-\(UUID().uuidString).bin")
-            try ECMDecoder.decode(inputURL: src, outputURL: tmp) { p in
+            tempFilesToDelete.append(tmp)
+            try ECMDecoder.decode(inputURL: src, outputURL: tmp, isCancelled: isCancelled) { p in
                 let pct = Int((p * 100).rounded())
                 progress(baseProgress + p * ecmShare, "\(discLabel) \(pct)%")
             }
             effectiveDiscs[ref.discIndex].imageURLs[ref.urlIndex] = tmp
-            tempFilesToDelete.append(tmp)
         }
 
         // 1) Build PARAM.SFO using the first disc's ID as the game ID.
         let sfo = buildSFO(title: options.gameTitle, discID: effectiveDiscs[0].discID)
 
-        // 2) Open output file (truncate).
-        FileManager.default.createFile(atPath: options.outputURL.path, contents: nil)
-        guard let out = try? FileHandle(forWritingTo: options.outputURL) else {
-            throw PSXConversionError.cannotWriteOutput
-        }
-        defer { try? out.close() }
-
-        // 3) Compute PBP header offsets.
+        // 2) Compute PBP header offsets.
         var curOffset: UInt32 = 0x28
         var offsets = [UInt32](repeating: 0, count: 8)
         offsets[0] = curOffset                            // PARAM.SFO
@@ -117,42 +160,43 @@ enum PSXConverter {
             psarStart += UInt32(psarAlign) - (psarStart % UInt32(psarAlign))
         }
         offsets[7] = psarStart                            // DATA.PSAR
+        try SafeOutput.requireSpace(bytes: UInt64(psarStart) + UInt64(minimumPSAR), at: draft)
 
-        // Write PBP header.
+        // 3) Write PBP header.
         var header = Data(count: 0x28)
         header.replaceSubrange(0..<4, with: [0x00, 0x50, 0x42, 0x50]) // "\0PBP"
         writeUInt32LE(&header, at: 4, 0x10000)
         for i in 0..<8 {
             writeUInt32LE(&header, at: 8 + i * 4, offsets[i])
         }
-        out.write(header)
+        try out.write(contentsOf: header)
 
-        progress(0.02, "Writing header…")
+        progress(ecmToDecode.isEmpty ? 0.02 : 0.40, "Writing header…")
 
         // 4) Write PARAM.SFO + images (or nothing) in the exact declared order.
-        out.write(sfo)
-        if let d = options.icon0PNG { out.write(d) }
+        try out.write(contentsOf: sfo)
+        if let d = options.icon0PNG { try out.write(contentsOf: d) }
         // icon1 empty
-        if let d = options.pic0PNG { out.write(d) }
-        if let d = options.pic1PNG { out.write(d) }
+        if let d = options.pic0PNG { try out.write(contentsOf: d) }
+        if let d = options.pic1PNG { try out.write(contentsOf: d) }
         // snd0 empty
 
         // 5) DATA.PSP body. Extend with zero fill to the reserved size.
-        out.write(PopstationBlobs.dataPSPBody)
+        try out.write(contentsOf: PopstationBlobs.dataPSPBody)
         let bodyLen = UInt32(PopstationBlobs.dataPSPBody.count)
         let pspEnd = offsets[6] + reservedDataPSP
         if bodyLen < reservedDataPSP {
-            out.write(Data(count: Int(reservedDataPSP - bodyLen)))
+            try out.write(contentsOf: Data(count: Int(reservedDataPSP - bodyLen)))
         }
         // Pad to PSAR alignment.
         if pspEnd < psarStart {
-            out.write(Data(count: Int(psarStart - pspEnd)))
+            try out.write(contentsOf: Data(count: Int(psarStart - pspEnd)))
         }
 
         // 6) PSTITLE placeholder at PSAR start. Re-written at the end with the
         // final STARTDAT offset and game metadata.
         var psTitle = Data(PopstationBlobs.psTitleData)
-        out.write(psTitle)
+        try out.write(contentsOf: psTitle)
 
         // Compression phase spans from (after ECM) to 95% of the bar.
         let compressionStart = ecmToDecode.isEmpty ? 0.05 : 0.40
@@ -161,24 +205,25 @@ enum PSXConverter {
 
         // 7) For each disc: align to 0x8000, record offset in PSTITLE, encode PSISO.
         let discCount = effectiveDiscs.count
-        var psisoOffsets: [UInt64] = []
         for (discIndex, disc) in effectiveDiscs.enumerated() {
+            if isCancelled() { throw CancellationError() }
             try alignFile(out, to: psisoAlign)
-            let psisoOffset = out.offsetInFile
-            psisoOffsets.append(psisoOffset)
+            let psisoOffset = try out.offset()
+            guard psisoOffset <= UInt32.max else { throw PSXConversionError.outputTooLarge }
             writeUInt32LE(&psTitle, at: 0x200 + discIndex * 4, UInt32(psisoOffset - UInt64(psarStart)))
 
             let discShare = compressionTotal / Double(discCount)
             let baseFraction = compressionStart + discShare * Double(discIndex)
             let label = discCount == 1 ? "Compressing disc image" : "Compressing disc \(discIndex + 1) of \(discCount)"
             try encodePSISO(
-                imageURLs: disc.imageURLs,
-                discID: disc.discID,
+                disc: disc,
                 title: options.gameTitle,
-                providedTOC: disc.toc,
-                providedSubchannel: disc.subchannel,
                 out: out,
+                draft: draft,
+                remainingDiscs: discCount - discIndex - 1,
                 psisoOffset: psisoOffset,
+                discNumber: discIndex + 1,
+                isCancelled: isCancelled,
                 progress: { p, msg in
                     let pct = Int((p * 100).rounded())
                     let statusBase = msg.isEmpty ? label : msg
@@ -190,7 +235,9 @@ enum PSXConverter {
 
         // 8) Align, then write STARTDAT.
         try alignFile(out, to: 16)
-        let startDatOffset = out.offsetInFile
+        if isCancelled() { throw CancellationError() }
+        let startDatOffset = try out.offset()
+        guard startDatOffset + UInt64(bootBytes) <= UInt32.max else { throw PSXConversionError.outputTooLarge }
 
         // Patch PSTITLE with final values.
         psTitle.replaceSubrange(0..<16, with: "PSTITLEIMG000000".data(using: .ascii)!)
@@ -209,7 +256,7 @@ enum PSXConverter {
         }
 
         try out.seek(toOffset: UInt64(psarStart))
-        out.write(psTitle)
+        try out.write(contentsOf: psTitle)
 
         try out.seek(toOffset: startDatOffset)
         // A custom boot screen is zero-padded into the stock logo slot so the
@@ -222,32 +269,52 @@ enum PSXConverter {
         // STARTDAT header: patch offset 20 with logo length.
         var startDat = Data(PopstationBlobs.startDatHeader)
         writeUInt32LE(&startDat, at: 20, UInt32(logo.count))
-        out.write(startDat)
-        out.write(logo)
-        out.write(PopstationBlobs.startDatFooter)
-
-        progress(1.0, "Done")
+        try out.write(contentsOf: startDat)
+        try out.write(contentsOf: logo)
+        try out.write(contentsOf: PopstationBlobs.startDatFooter)
+        guard try out.offset() <= UInt32.max else { throw PSXConversionError.outputTooLarge }
+        progress(0.98, "Finishing…")
     }
 
     // MARK: - PSISO encoding
 
     private static func encodePSISO(
-        imageURLs: [URL],
-        discID: String,
+        disc: PSXConversionOptions.Disc,
         title: String,
-        providedTOC: Data?,
-        providedSubchannel: Data?,
         out: FileHandle,
+        draft: URL,
+        remainingDiscs: Int,
         psisoOffset: UInt64,
+        discNumber: Int,
+        isCancelled: () -> Bool,
         progress: (Double, String) -> Void
     ) throws {
-        guard !imageURLs.isEmpty else { throw PSXConversionError.emptyImage }
+        guard !disc.imageURLs.isEmpty else { throw PSXConversionError.emptyImage }
+        var inputs: [FileHandle] = []
+        var sizes: [Int] = []
+        defer { for fh in inputs { try? fh.close() } }
         var fileSize: UInt64 = 0
-        for u in imageURLs {
-            let s = (try FileManager.default.attributesOfItem(atPath: u.path)[.size] as? NSNumber)?.uint64Value ?? 0
-            fileSize += s
+        for u in disc.imageURLs {
+            let input = try FileHandle(forReadingFrom: u)
+            inputs.append(input)
+            let size = try input.seekToEnd()
+            try input.seek(toOffset: 0)
+            guard size > 0 else { throw PSXConversionError.emptyImage }
+            fileSize += size
+            guard fileSize <= UInt32.max else { throw PSXConversionError.discTooLarge }
+            sizes.append(Int(size))
         }
-        guard fileSize > 0 else { throw PSXConversionError.emptyImage }
+
+        let layout = try disc.cue.map { try CueLayout(sheet: $0, sizes: sizes) }
+        if let layout { fileSize = UInt64(layout.byteCount) }
+        let encodeAudio = disc.cue?.canEncodeAudio == true && !disc.useRawAudio
+        let audioTracks = encodeAudio ? layout?.audio ?? [] : []
+        let audioLayouts = try audioTracks.map { try AT3Encoder.Layout(pairs: $0.bytes.count / 4, loops: false) }
+        let frameCount = audioLayouts.reduce(0) { $0 + $1.frameCount }
+        let reserved = UInt64(remainingDiscs * (psarLeadInReserved + 16) + bootBytes + frameCount * audioFrameSize)
+        let minimum = UInt64(psarLeadInReserved + 16) + reserved
+        guard psisoOffset + minimum <= UInt32.max else { throw PSXConversionError.outputTooLarge }
+        try SafeOutput.requireSpace(bytes: minimum, at: draft)
 
         // Round isosize up to blockSize.
         var isoSize = fileSize
@@ -255,88 +322,88 @@ enum PSXConverter {
             isoSize += UInt64(blockSize) - (isoSize % UInt64(blockSize))
         }
 
+        guard isoSize + UInt64(psarLeadInReserved) <= UInt32.max else {
+            throw PSXConversionError.discTooLarge
+        }
+
         // Block #1: PSISOIMG0000 header. Length filled in later.
         var block1 = Data(count: 1024)
         block1.replaceSubrange(0..<12, with: "PSISOIMG0000".data(using: .ascii)!)
         writeUInt32LE(&block1, at: 12, UInt32(isoSize + UInt64(psarLeadInReserved)))
-        out.write(block1)
+        try out.write(contentsOf: block1)
 
         // Block #2: disc ID as "_SLUS_00000" (11 ASCII bytes, no dot).
         var block2 = Data(count: 1024)
-        let gid = normalizedDiscID(discID)
+        let gid = normalizedDiscID(disc.discID)
         let idBytes = psisoDiscIDBytes(gid)
         block2.replaceSubrange(0..<idBytes.count, with: idBytes)
-        out.write(block2)
+        try out.write(contentsOf: block2)
 
         // Block #3: TOC. Use a provided TOC (from CCD/etc) if available,
         // otherwise fall back to a fake single-track TOC.
         var block3 = Data(count: 1024)
-        let toc = providedTOC ?? basicTOC(isoSize: isoSize)
-        let tocLen = min(toc.count, block3.count - 4)  // leave room for the disc-offset u32
-        block3.replaceSubrange(0..<tocLen, with: toc.prefix(tocLen))
+        let toc = layout?.toc ?? disc.toc ?? basicTOC(isoSize: fileSize.isMultiple(of: 2352) ? fileSize : isoSize)
+        guard toc.count <= block3.count - 4 else { throw PSXConversionError.tocTooLarge }
+        block3.replaceSubrange(0..<toc.count, with: toc)
         writeUInt32LE(&block3, at: 0x3fc, UInt32(psarLeadInReserved))
-        out.write(block3)
+        try out.write(contentsOf: block3)
 
-        // Block #4: audio track table (empty).
-        let attOffset = out.offsetInFile
-        out.write(Data(count: 1568))
+        // Block #4: 98 possible audio tracks, patched after encoding.
+        let audioTableOffset = try out.offset()
+        try out.write(contentsOf: Data(count: 1568))
 
         // Block #5: P2 block (game title + magic word).
-        let p2Offset = out.offsetInFile
+        let p2Offset = try out.offset()
         var block5 = Data(count: 480)
         block5[8] = 0xff
         block5[9] = 0x07
         if let t = title.data(using: .utf8) {
             block5.replaceSubrange(12..<12 + min(t.count, block5.count - 12), with: t.prefix(block5.count - 12))
         }
-        out.write(block5)
+        try out.write(contentsOf: block5)
 
         // Blocks 6..16 padding.
-        out.write(Data(count: 11264))
+        try out.write(contentsOf: Data(count: 11264))
 
         // Reserve index table area (32 bytes per compressed block).
-        let indexOffset = out.offsetInFile
+        let indexOffset = try out.offset()
         let blockCount = Int(isoSize / UInt64(blockSize))
-        out.write(Data(count: blockCount * 32))
+        let discStart = psisoOffset + UInt64(psarLeadInReserved)
+        let subFileOffset = indexOffset + UInt64(blockCount * 32)
+        guard subFileOffset <= discStart else { throw PSXConversionError.discTooLarge }
+        try out.write(contentsOf: Data(count: blockCount * 32))
 
-        // Optional subchannel injection. Popstation expects a 12-byte-per-sector
-        // Q-subchannel blob to live BEFORE the disc data at psisoOffset+0x100000.
-        // Full-disc subchannel dumps (~1-2MB) don't fit — pop-fe uses this slot
-        // for tiny LibCrypt sector-pair blobs (a few hundred bytes). Skip if the
-        // supplied SUB would overflow the pre-disc region.
-        if let sub = providedSubchannel, !sub.isEmpty {
-            let subFileOffset = out.offsetInFile
-            let subEndOffset = subFileOffset + UInt64(sub.count)
-            let discStart = psisoOffset + UInt64(psarLeadInReserved)
-            if subEndOffset <= discStart {
-                var header = Data(count: 8)
-                writeUInt32LE(&header, at: 0, UInt32(subFileOffset - psisoOffset))
-                writeUInt32LE(&header, at: 4, UInt32(sub.count / 12))
-                try out.seek(toOffset: psisoOffset + 0x12d4)
-                out.write(header)
-                try out.seek(toOffset: subFileOffset)
-                out.write(sub)
+        // The Q subchannel must fit between this disc's block index and the
+        // first compressed sector. Never silently discard a supplied SUB.
+        if let sub = disc.subchannel {
+            guard !sub.isEmpty, sub.count.isMultiple(of: 12) else {
+                throw PSXConversionError.invalidSubchannel(disc: discNumber)
             }
+            let available = Int(discStart - subFileOffset)
+            guard sub.count <= available else {
+                throw PSXConversionError.subchannelTooLarge(disc: discNumber, bytes: sub.count, available: available)
+            }
+            var header = Data(count: 8)
+            writeUInt32LE(&header, at: 0, UInt32(subFileOffset - psisoOffset))
+            writeUInt32LE(&header, at: 4, UInt32(sub.count / 12))
+            try out.seek(toOffset: psisoOffset + 0x12d4)
+            try out.write(contentsOf: header)
+            try out.seek(toOffset: subFileOffset)
+            try out.write(contentsOf: sub)
         }
 
-        // Pad to psisoOffset + 0x100000 (the disc image starts 1 MB into PSAR).
-        let currentOffset = out.offsetInFile
-        let discStart = psisoOffset + UInt64(psarLeadInReserved)
+        // Pad up to the first disc sector.
+        let currentOffset = try out.offset()
         if currentOffset < discStart {
-            out.write(Data(count: Int(discStart - currentOffset)))
+            try out.write(contentsOf: Data(count: Int(discStart - currentOffset)))
         }
 
         // Stream one or more BINs sequentially and compress each block. Reads
         // that span a file boundary continue into the next BIN in order.
-        var inputs: [FileHandle] = []
-        for u in imageURLs {
-            guard let fh = try? FileHandle(forReadingFrom: u) else {
-                throw PSXConversionError.cannotReadImage
-            }
-            inputs.append(fh)
-        }
-        defer { for fh in inputs { try? fh.close() } }
         var inputIndex = 0
+        let gaps = layout?.gaps ?? []
+        var nextGap = 0
+        let compressionShare = audioTracks.isEmpty ? 1.0 : 0.5
 
         var indexes = Data(capacity: blockCount * 32)
         var relativeOffset: UInt32 = 0
@@ -344,20 +411,34 @@ enum PSXConverter {
         var blocksDone = 0
 
         while readBytes < fileSize {
+            if isCancelled() { throw CancellationError() }
             var buf = Data(capacity: blockSize)
             while buf.count < blockSize && inputIndex < inputs.count {
-                let need = blockSize - buf.count
-                let chunk = inputs[inputIndex].readData(ofLength: need)
-                if chunk.isEmpty {
-                    inputIndex += 1
-                } else {
+                var need = blockSize - buf.count
+                if nextGap < gaps.count {
+                    let gap = gaps[nextGap]
+                    let position = Int(readBytes) + buf.count
+                    if position >= gap.startByte {
+                        let padding = min(need, gap.endByte - position)
+                        buf.append(Data(count: padding))
+                        if position + padding == gap.endByte { nextGap += 1 }
+                        continue
+                    }
+                    need = min(need, gap.startByte - position)
+                }
+                if let chunk = try inputs[inputIndex].read(upToCount: need), !chunk.isEmpty {
                     buf.append(chunk)
+                } else {
+                    inputIndex += 1
                 }
             }
+            guard buf.count == min(blockSize, Int(fileSize - readBytes)) else {
+                throw PSXConversionError.cannotReadImage
+            }
+            readBytes += UInt64(buf.count)
             if buf.count < blockSize {
                 buf.append(Data(count: blockSize - buf.count))
             }
-            readBytes += UInt64(buf.count)
 
             let compressed = rawDeflate(buf) ?? buf
 
@@ -371,44 +452,86 @@ enum PSXConverter {
 
             if compressed.count >= blockSize {
                 writeUInt16LE(&idx, at: 4, UInt16(blockSize))
-                out.write(buf)
+                try out.write(contentsOf: buf)
                 relativeOffset &+= UInt32(blockSize)
             } else {
                 writeUInt16LE(&idx, at: 4, UInt16(compressed.count))
-                out.write(compressed)
+                try out.write(contentsOf: compressed)
                 relativeOffset &+= UInt32(compressed.count)
             }
             indexes.append(idx)
             blocksDone += 1
 
-            if blocksDone % 32 == 0 {
-                progress(Double(readBytes) / Double(fileSize), "Compressing \(blocksDone)/\(blockCount) blocks…")
+            if blocksDone.isMultiple(of: 512) || blocksDone == blockCount {
+                try SafeOutput.requireSpace(bytes: reserved, at: draft)
+                guard discStart + UInt64(relativeOffset) + reserved <= UInt32.max else {
+                    throw PSXConversionError.outputTooLarge
+                }
+            }
+            if blocksDone.isMultiple(of: 32) {
+                let fraction = Double(readBytes) / Double(fileSize)
+                progress(fraction * compressionShare, "Compressing \(blocksDone)/\(blockCount) blocks…")
             }
         }
 
-        // Align to 16 bytes at end of PSISO section.
+        // As in popstation.py, the audio table stores offsets relative to
+        // the first compressed block. Each entry describes raw ATRAC3 frames
+        // without a RIFF header, at 132 kbit/s (384 bytes per stereo frame).
         try alignFile(out, to: 16)
-        let endOffset = out.offsetInFile - psisoOffset
-        let afterEnd = out.offsetInFile
+        var audioTable = Data(count: audioTracks.count * 16)
+        var completedFrames = 0
+        for (track, timing) in zip(audioTracks, audioLayouts) {
+            let entry = (track.number - 2) * 16
+            let offset = try out.offset() - discStart
+            writeUInt32LE(&audioTable, at: entry, UInt32(offset))
+            writeUInt32LE(&audioTable, at: entry + 4, UInt32(timing.frameCount * audioFrameSize))
+            let input = inputs[track.file]
+            try input.seek(toOffset: UInt64(track.bytes.lowerBound))
+            var pending = Data(capacity: 128 * audioFrameSize)
+            try AT3Encoder.encodeFrames(layout: timing, unitSize: AT3Encoder.cdAudioUnitSize, read: { range in
+                if isCancelled() { throw CancellationError() }
+                let bytes = range.count * 4
+                guard let data = try input.read(upToCount: bytes), data.count == bytes else {
+                    throw PSXConversionError.cannotReadImage
+                }
+                return data.withUnsafeBytes { Array($0.bindMemory(to: Int16.self)) }
+            }) { frame, bytes in
+                if isCancelled() { throw CancellationError() }
+                pending.append(contentsOf: bytes)
+                if pending.count >= 128 * audioFrameSize || frame + 1 == timing.frameCount {
+                    try out.write(contentsOf: pending)
+                    pending.removeAll(keepingCapacity: true)
+                }
+                completedFrames += 1
+                if frame.isMultiple(of: 32) || frame + 1 == timing.frameCount {
+                    let fraction = Double(completedFrames) / Double(frameCount)
+                    progress(compressionShare + (1 - compressionShare) * fraction,
+                             "Encoding CD audio track \(track.number) on disc \(discNumber)")
+                }
+            }
+        }
+        let afterEnd = try out.offset()
+        let endOffset = afterEnd - psisoOffset
+        if !audioTable.isEmpty {
+            try out.seek(toOffset: audioTableOffset)
+            try out.write(contentsOf: audioTable)
+        }
 
         // Write compressed-block index table.
         try out.seek(toOffset: indexOffset)
-        out.write(indexes)
+        try out.write(contentsOf: indexes)
 
         // Update the PSISOIMG length at psisoOffset + 12.
         var lenBuf = Data(count: 4)
         writeUInt32LE(&lenBuf, at: 0, UInt32(endOffset))
         try out.seek(toOffset: psisoOffset + 12)
-        out.write(lenBuf)
+        try out.write(contentsOf: lenBuf)
 
         // Update the length at p2Offset (endOffset + 0x2d31).
         var p2Buf = Data(count: 4)
         writeUInt32LE(&p2Buf, at: 0, UInt32(endOffset + 0x2d31))
         try out.seek(toOffset: p2Offset)
-        out.write(p2Buf)
-
-        // Audio track table stays empty for now.
-        _ = attOffset
+        try out.write(contentsOf: p2Buf)
 
         try out.seek(toOffset: afterEnd)
     }
@@ -434,10 +557,10 @@ enum PSXConverter {
     }
 
     private static func alignFile(_ fh: FileHandle, to alignment: Int) throws {
-        let pos = fh.offsetInFile
+        let pos = try fh.offset()
         let aligned = (pos + UInt64(alignment - 1)) & ~UInt64(alignment - 1)
         if aligned > pos {
-            fh.write(Data(count: Int(aligned - pos)))
+            try fh.write(contentsOf: Data(count: Int(aligned - pos)))
         }
     }
 
@@ -541,6 +664,12 @@ enum PSXConversionError: LocalizedError {
     case noDiscs
     case tooManyDiscs
     case bootScreenTooLarge
+    case overwritesInput
+    case discTooLarge
+    case tocTooLarge
+    case outputTooLarge
+    case invalidSubchannel(disc: Int)
+    case subchannelTooLarge(disc: Int, bytes: Int, available: Int)
 
     var errorDescription: String? {
         switch self {
@@ -549,6 +678,14 @@ enum PSXConversionError: LocalizedError {
         case .emptyImage: return "The disc image is empty."
         case .noDiscs: return "No discs were provided."
         case .tooManyDiscs: return "Only up to 5 discs are supported."
+        case .overwritesInput: return "Choose a destination that doesn't replace one of your source files."
+        case .discTooLarge: return "This disc image is too large for the EBOOT disc index."
+        case .tocTooLarge: return "The table of contents has too many entries for a PSP disc."
+        case .outputTooLarge: return "The combined discs exceed the EBOOT file size limit. Convert fewer discs at a time."
+        case .invalidSubchannel(let disc):
+            return "Disc \(disc) has an empty or incomplete SUB file. Choose a valid SUB file or remove it."
+        case .subchannelTooLarge(let disc, let bytes, let available):
+            return "Disc \(disc) has \(bytes) bytes of Q subchannel data, but only \(available) bytes fit. Choose a smaller compatible SUB file, or remove the SUB if the game doesn't need it."
         case .bootScreenTooLarge: return "The boot screen image is too large for the logo slot."
         }
     }

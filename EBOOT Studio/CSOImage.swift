@@ -56,8 +56,12 @@ final class CSOImage: ImageStorage {
               blockSize > 0, blockSize % 2048 == 0, blockSize <= CSOImage.maxBlockSize else {
             throw PSPISOError.unsupportedLayout("This CSO")
         }
+        // Bound the length before rounding up. A corrupt 64-bit length can
+        // overflow even when adding just one block.
+        guard totalBytes > 0, totalBytes <= UInt64(blockSize * CSOImage.maxBlockCount) else {
+            throw PSPISOError.damaged
+        }
         let blockCount = (totalBytes + UInt64(blockSize) - 1) / UInt64(blockSize)
-        guard blockCount > 0, blockCount <= UInt64(CSOImage.maxBlockCount) else { throw PSPISOError.damaged }
 
         // The table follows the header, whatever the header says its size is:
         // the first CSO tools left that field at zero.
@@ -90,7 +94,9 @@ final class CSOImage: ImageStorage {
     // MARK: Reading and changing
 
     func read(_ count: Int, at offset: UInt64) throws -> Data {
-        guard offset + UInt64(count) <= length else { throw PSPISOError.damaged }
+        guard count >= 0, offset <= length, UInt64(count) <= length - offset else {
+            throw PSPISOError.damaged
+        }
         var data = Data(capacity: count)
         while data.count < count {
             let position = offset + UInt64(data.count)
@@ -102,6 +108,8 @@ final class CSOImage: ImageStorage {
     }
 
     func write(_ data: Data, at offset: UInt64) throws {
+        let limit = UInt64(blockSize * CSOImage.maxBlockCount)
+        guard offset <= limit, UInt64(data.count) <= limit - offset else { throw PSPISOError.imageFull }
         if offset + UInt64(data.count) > length {
             try grow(to: offset + UInt64(data.count))
         }
@@ -176,6 +184,16 @@ final class CSOImage: ImageStorage {
             return UInt32(offset >> shift)
         }
 
+        // Unchanged blocks have a known encoded size. Budget the raw size
+        // for edited blocks until we know how well they compress.
+        let frontSize = aligned(UInt64(CSOImage.headerSize + (blockCount + 1) * 4))
+        var required = frontSize + (offset(ofBlock: storedBlockCount) - offset(ofBlock: 0))
+        for number in changes.keys where number < storedBlockCount {
+            required -= offset(ofBlock: number + 1) - offset(ofBlock: number)
+            required += aligned(UInt64(blockSize))
+        }
+        required += UInt64(blockCount - storedBlockCount) * aligned(UInt64(blockSize))
+        try SafeOutput.requireSpace(bytes: required, at: url)
         guard FileManager.default.createFile(atPath: url.path, contents: nil) else {
             throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: url.path])
         }
@@ -183,7 +201,7 @@ final class CSOImage: ImageStorage {
         defer { try? output.close() }
 
         // The header and table go in last, once every block's place is known.
-        var position = aligned(UInt64(CSOImage.headerSize + (blockCount + 1) * 4))
+        var position = frontSize
         try output.seek(toOffset: position)
         var newTable: [UInt32] = []
         newTable.reserveCapacity(blockCount + 1)

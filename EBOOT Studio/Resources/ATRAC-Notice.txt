@@ -1,0 +1,22 @@
+EBOOT Studio includes the standalone FFmpeg ATRAC3 and ATRAC3plus decoders
+maintained by the PPSSPP project. The source is in EBOOT Studio/ATRAC.
+
+https://github.com/hrydgard/ppsspp/tree/e125f0007aa663a98cbe64de060fff2869d41044/ext/at3_standalone
+https://ffmpeg.org/
+
+Copyright belongs to the respective FFmpeg and PPSSPP contributors.
+See each source file for its authors and license. The FFmpeg files carry
+LGPL version 2.1 or later notices. EBOOT Studio distributes those portions
+under GPL version 2 as described in section 3 of the LGPL. The original
+notices are retained in the source and the LGPL is included with the app.
+
+Local changes for EBOOT Studio, December 2026
+- Use posix_memalign and free in mem.cpp.
+- Select the portable DSP implementation in atrac3plusdsp.cpp.
+- Enable checked bit reads in compat.h and mark unused variables.
+- Check allocations and transform initialization, clean up partial decoders,
+  and reject incomplete ATRAC3plus frames.
+- Fix a logging argument and explicitly convert the bounded frame length
+  in atrac3.cpp. The bridge supplies a no-op logger.
+- Remove unused helpers and obsolete parameter comments.
+- Omit unused application integration and build files. Normalize whitespace.

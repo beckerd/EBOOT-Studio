@@ -23,14 +23,14 @@ nonisolated enum MenuMusicError: LocalizedError {
 }
 
 // The menu plays ATRAC3 at 44.1 kHz in stereo. Whatever the Mac can read is
-// brought to that, and only its beginning is used.
+// brought to that, using the same clip as the animated icon.
 nonisolated enum MenuMusic {
     // What can be converted. A finished AT3 is used as it is instead.
     static let sourceTypes: [UTType] = [.audio, .movie]
 
     // As long as the longest animated icon, and for the same reason: the two
     // share about 500 kB, and at the usual quality this much is half of it.
-    static let longest: TimeInterval = 15
+    static let longest = VideoTrim.maximumDuration
     static let sampleRate = 44_100
     // A sound that had to be cut fades out over its last second, so that it
     // doesn't break off, or click each time the menu starts it again.
@@ -38,23 +38,25 @@ nonisolated enum MenuMusic {
 
     // The finished SND0.AT3 for the sound or video at `url`.
     @concurrent
-    static func make(from url: URL, progress: @escaping (Double) -> Void,
+    static func make(from url: URL, trim: VideoTrim = .init(), progress: @escaping (Double) -> Void,
                      isCancelled: @escaping () -> Bool) async throws -> Data {
-        let samples = try await samples(from: url, isCancelled: isCancelled)
+        let samples = try await samples(from: url, trim: trim, isCancelled: isCancelled)
         progress(0.2)
         return try AT3Encoder.file(fromStereo44k: samples, progress: { progress(0.2 + $0 * 0.8) },
                                    isCancelled: isCancelled)
     }
 
-    // The start of the file's sound as 16-bit stereo at 44.1 kHz, left and
+    // The selected sound as 16-bit stereo at 44.1 kHz, left and
     // right taking turns.
-    static func samples(from url: URL, isCancelled: () -> Bool) async throws -> [Int16] {
+    static func samples(from url: URL, trim: VideoTrim = .init(), isCancelled: () -> Bool) async throws -> [Int16] {
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration),
               let tracks = try? await asset.loadTracks(withMediaType: .audio) else {
             throw MenuMusicError.unreadable
         }
-        guard let track = tracks.first else { throw MenuMusicError.noSound }
+        guard let track = tracks.first, let selection = trim.limited(to: duration.seconds) else {
+            throw MenuMusicError.noSound
+        }
 
         var stereo = AudioChannelLayout()
         stereo.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo
@@ -74,10 +76,12 @@ nonisolated enum MenuMusic {
         let output = AVAssetReaderAudioMixOutput(audioTracks: [track], audioSettings: format)
         guard reader.canAdd(output) else { throw MenuMusicError.unreadable }
         reader.add(output)
-        reader.timeRange = CMTimeRange(start: .zero, duration: CMTime(seconds: longest, preferredTimescale: 44_100))
+        let startTime = CMTime(seconds: selection.start, preferredTimescale: CMTimeScale(sampleRate))
+        let length = CMTime(seconds: selection.duration, preferredTimescale: CMTimeScale(sampleRate))
+        reader.timeRange = CMTimeRange(start: startTime, duration: length)
         guard reader.startReading() else { throw MenuMusicError.unreadable }
 
-        let limit = Int(longest * Double(sampleRate)) * 2
+        let limit = Int(length.value) * 2
         var samples: [Int16] = []
         samples.reserveCapacity(limit)
         while samples.count < limit, let buffer = output.copyNextSampleBuffer() {
@@ -99,7 +103,7 @@ nonisolated enum MenuMusic {
         samples.removeLast(samples.count % 2)
         guard !samples.isEmpty else { throw MenuMusicError.noSound }
 
-        if duration.seconds > longest + 0.05 {
+        if duration.seconds > selection.end + 0.05 {
             let length = min(Int(fade * Double(sampleRate)), samples.count / 2)
             let start = samples.count / 2 - length
             for index in 0..<length {
