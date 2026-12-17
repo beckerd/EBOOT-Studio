@@ -253,14 +253,18 @@ struct ContentView: View {
                 Text(sourceURL?.lastPathComponent ?? "EBOOT.PBP")
                     .lineLimit(1)
                     .truncationMode(.middle)
+                    .help(sourceURL?.path ?? "")
                 if isEdited {
                     Text("Edited")
                         .foregroundStyle(.tertiary)
                 }
+                if case .pbp(let file) = game, let profiles = file.popsProfiles {
+                    Spacer()
+                    popsStatus(profiles)
+                }
             }
             .font(.callout)
             .foregroundStyle(.secondary)
-            .help(sourceURL?.path ?? "")
 
             if titleAvailable {
                 TextField("Game Title", text: $titleText)
@@ -280,6 +284,21 @@ struct ContentView: View {
                     .foregroundStyle(.tertiary)
             }
         }
+    }
+
+    private func popsStatus(_ profiles: [Bool]) -> some View {
+        let count = profiles.filter { $0 }.count
+        let summary = profiles.count == 1
+            ? (count == 1 ? "POPS profile embedded" : "No POPS profile")
+            : "POPS profiles · \(count) of \(profiles.count) discs"
+        let detail = profiles.enumerated().map { index, present in
+            "Disc \(index + 1) · " + (present ? "POPS profile embedded" : "No POPS profile")
+        }.joined(separator: "\n")
+        return Label(summary, systemImage: "slider.horizontal.3")
+            .font(.caption)
+            .fixedSize()
+            .help(detail)
+            .accessibilityLabel(detail)
     }
 
     private var isISO: Bool {

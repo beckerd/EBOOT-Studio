@@ -63,6 +63,55 @@ struct PBPFile: Equatable {
         self.sections = parsed
     }
 
+    // One flag per disc, in disc order. Hide the status when a PSAR is
+    // unrelated, truncated, encrypted or otherwise unrecognizable.
+    var popsProfiles: [Bool]? {
+        guard let psar = sections["DATA.PSAR"] else { return nil }
+        var offsets = [Int]()
+        if psar.starts(with: "PSTITLEIMG000000".utf8) {
+            guard psar.count >= 0x214 else { return nil }
+            for slot in 0..<5 {
+                let offset = Int(psar.readUInt32LE(at: 0x200 + slot * 4))
+                if offset == 0 { continue }
+                guard slot == offsets.count, offset >= 0x400, offset > (offsets.last ?? 0),
+                      offset < psar.count else { return nil }
+                offsets.append(offset)
+            }
+            guard !offsets.isEmpty else { return nil }
+        } else {
+            offsets.append(0)
+        }
+
+        var result = [Bool]()
+        offsets.append(psar.count)
+        for (start, end) in zip(offsets, offsets.dropFirst()) {
+            let base = psar.startIndex + start
+            let header = psar[base..<base + min(0xc00, end - start)]
+            guard let present = Self.hasPOPSProfile(in: header) else { return nil }
+            result.append(present)
+        }
+        return result
+    }
+
+    private static func hasPOPSProfile(in header: Data) -> Bool? {
+        guard header.starts(with: "PSISOIMG0000".utf8) else { return nil }
+        let profile = header.dropFirst(0x420)
+        if profile.count >= 140, profile.starts(with: [0x60, 0, 7, 6, 0, 0, 6, 6]) { return true }
+        guard profile.count >= 272 else { return nil }
+        if profile.starts(with: [0x70, 0, 7, 6, 0, 0, 6, 6]) { return true }
+        if profile.prefix(272).allSatisfy({ $0 == 0 }) { return false }
+
+        // A custom .pspconfig may lack a known signature. Only count an
+        // opaque block when the disc ID, surrounding padding and data offset
+        // match the layout the converter writes.
+        let block = header.dropFirst(0x400).prefix(0x400)
+        guard header.count >= 0xc00, header.readUInt32LE(at: 0xbfc) == 0x100000,
+              block[block.startIndex] == 0x5f, block[block.startIndex + 5] == 0x5f,
+              block.dropFirst(11).prefix(0x20 - 11).allSatisfy({ $0 == 0 }),
+              block.dropFirst(0x20 + 272).allSatisfy({ $0 == 0 }) else { return nil }
+        return true
+    }
+
     // Stream the sections directly to the draft without allocating a second
     // copy of the entire game. Only the section starts are 32-bit fields.
     func serializedParts() throws -> [Data] {

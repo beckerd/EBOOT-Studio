@@ -23,7 +23,10 @@ struct ConvertPSXView: View {
         var issue: String?
         var useRawAudio = false
         var subURL: URL?          // .sub (optional)
-        var discID: String = "SLUS00000"
+        var configURL: URL?       // .pspconfig (optional)
+        var discID = ""
+
+        var attachments: [URL] { [tocURL, subURL, configURL].compactMap { $0 } }
 
         mutating func orderImages() {
             if let cue {
@@ -42,6 +45,7 @@ struct ConvertPSXView: View {
     @State private var discs: [DiscRow] = [DiscRow()]
     @State private var title: String = ""
     @State private var useOriginalBootScreen = false
+    @State private var useBuiltInProfiles = true
     @State private var conversionToken: CancelToken?
     @State private var isCancelling = false
     private var isConverting: Bool { conversionToken != nil }
@@ -81,6 +85,11 @@ struct ConvertPSXView: View {
                     ScrollView { discList }
                 }
                 .frame(maxHeight: 350)
+                Toggle("Apply matching POPS profiles automatically", isOn: $useBuiltInProfiles)
+                    .controlSize(.small)
+                Text("Profiles adjust playback for specific discs. Add a .pspconfig file to override the built-in settings.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
             .disabled(isConverting)
 
@@ -144,7 +153,7 @@ struct ConvertPSXView: View {
     private var canConvert: Bool {
         !isConverting
             && !title.isEmpty
-            && discs.allSatisfy { !$0.imageURLs.isEmpty && !$0.discID.isEmpty && $0.issue == nil }
+            && discs.allSatisfy { !$0.imageURLs.isEmpty && $0.issue == nil }
     }
 
     private var discList: some View {
@@ -176,22 +185,12 @@ struct ConvertPSXView: View {
                     url: disc.tocURL,
                     status: disc.tocURL != nil ? .provided : .optionalMissing
                 )
-                HStack {
-                    filePill(
-                        label: "SUB",
-                        url: disc.subURL,
-                        status: disc.subURL != nil ? .provided : .optionalMissing
-                    )
-                    if disc.subURL != nil {
-                        Button {
-                            discs[i].subURL = nil
-                            errorMessage = nil
-                        } label: {
-                            Image(systemName: "xmark.circle")
-                        }
-                        .buttonStyle(.borderless)
-                        .help("Remove the SUB file")
-                        .accessibilityLabel("Remove the SUB file for disc \(i + 1)")
+                removableFilePill(label: "SUB", name: "SUB file", url: disc.subURL, disc: i) {
+                    discs[i].subURL = nil
+                }
+                if let config = disc.configURL {
+                    removableFilePill(label: "CFG", name: "POPS profile", url: config, disc: i) {
+                        discs[i].configURL = nil
                     }
                 }
                 if let issue = disc.issue {
@@ -241,30 +240,27 @@ struct ConvertPSXView: View {
             }
 
             VStack(spacing: 4) {
-                TextField("SLUS00000", text: Binding(
+                TextField("Auto ID", text: Binding(
                     get: { discs[i].discID },
                     set: { discs[i].discID = $0 }
                 ))
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 110)
+                .help("Leave blank to detect the disc ID during conversion, or enter it manually.")
+                .accessibilityLabel("Disc ID for disc \(i + 1)")
 
                 HStack(spacing: 4) {
                     Button("Choose…") { pickImage(for: i) }
                         .controlSize(.small)
                     Button {
-                        discs[i].imageURLs = []
-                        discs[i].tocURL = nil
-                        discs[i].cue = nil
-                        discs[i].issue = nil
-                        discs[i].useRawAudio = false
-                        discs[i].subURL = nil
+                        discs[i] = DiscRow()
                         errorMessage = nil
                     } label: {
                         Image(systemName: "xmark.circle")
                     }
                     .buttonStyle(.borderless)
                     .help("Clear this disc")
-                    .disabled(disc.imageURLs.isEmpty && disc.tocURL == nil && disc.subURL == nil)
+                    .disabled(disc.imageURLs.isEmpty && disc.attachments.isEmpty && disc.discID.isEmpty)
                     Button {
                         if discs.count > 1 { discs.remove(at: i) }
                     } label: {
@@ -350,6 +346,24 @@ struct ConvertPSXView: View {
         }
     }
 
+    private func removableFilePill(label: String, name: String, url: URL?, disc: Int,
+                                   remove: @escaping () -> Void) -> some View {
+        HStack {
+            filePill(label: label, url: url, status: url == nil ? .optionalMissing : .provided)
+            if url != nil {
+                Button {
+                    remove()
+                    errorMessage = nil
+                } label: {
+                    Image(systemName: "xmark.circle")
+                }
+                .buttonStyle(.borderless)
+                .help("Remove the \(name)")
+                .accessibilityLabel("Remove the \(name) for disc \(disc + 1)")
+            }
+        }
+    }
+
     private func pillIcon(_ s: PillStatus) -> String {
         switch s {
         case .provided: return "checkmark.circle.fill"
@@ -392,6 +406,7 @@ struct ConvertPSXView: View {
             UTType(filenameExtension: "cue") ?? .data,
             UTType(filenameExtension: "ccd") ?? .data,
             UTType(filenameExtension: "sub") ?? .data,
+            UTType(filenameExtension: "pspconfig") ?? .data,
         ]
         if panel.runModal() == .OK {
             for url in panel.urls { accept(url, into: index) }
@@ -443,8 +458,12 @@ struct ConvertPSXView: View {
         case "sub":
             discs[index].subURL = url
             errorMessage = nil
+        case "pspconfig":
+            discs[index].configURL = url
+            errorMessage = nil
+            return
         default:
-            errorMessage = "Unsupported file type. Pick a .bin/.img/.iso, .cue/.ccd, or .sub."
+            errorMessage = "Choose a .bin, .img, .iso, .ecm, .cue, .ccd, .sub, or .pspconfig file."
             return
         }
         discs[index].orderImages()
@@ -496,7 +515,9 @@ struct ConvertPSXView: View {
 
         let rows = discs
         let gameTitle = title
-        let scopedURLs = rows.flatMap { $0.imageURLs + [$0.tocURL, $0.subURL].compactMap { $0 } }
+        let matchProfiles = useBuiltInProfiles
+        let attachments = rows.flatMap(\.attachments)
+        let scopedURLs = rows.flatMap(\.imageURLs) + attachments
         let started = scopedURLs.map { $0.startAccessingSecurityScopedResource() }
 
         let token = CancelToken()
@@ -512,11 +533,11 @@ struct ConvertPSXView: View {
                         u.stopAccessingSecurityScopedResource()
                     }
                 }
+                if attachments.contains(where: { SafeOutput.isSameFile($0, outURL) }) {
+                    throw PSXConversionError.overwritesInput
+                }
                 let entries = try rows.map { row in
                     if token.isCancelled { throw CancellationError() }
-                    for source in [row.tocURL, row.subURL].compactMap({ $0 }) {
-                        if SafeOutput.isSameFile(source, outURL) { throw PSXConversionError.overwritesInput }
-                    }
                     var toc: Data?
                     var cue: CueSheet?
                     if let url = row.tocURL {
@@ -526,12 +547,14 @@ struct ConvertPSXView: View {
                             cue = try CueParser.parse(url: url)
                         }
                     }
-                    let sub = try row.subURL.map { try SubchannelReader.load(url: $0) }
-                    return PSXConversionOptions.Disc(imageURLs: row.imageURLs, discID: row.discID,
-                                                     toc: toc, subchannel: sub, cue: cue, useRawAudio: row.useRawAudio)
+                    return PSXConversionOptions.Disc(imageURLs: row.imageURLs,
+                                                     discID: row.discID.trimmingCharacters(in: .whitespacesAndNewlines),
+                                                     toc: toc, subURL: row.subURL, configURL: row.configURL,
+                                                     cue: cue, useRawAudio: row.useRawAudio)
                 }
                 let options = PSXConversionOptions(discs: entries, outputURL: outURL, gameTitle: gameTitle,
-                                                   icon0PNG: nil, pic0PNG: nil, pic1PNG: nil, bootLogoPNG: bootLogoPNG)
+                                                   icon0PNG: nil, pic0PNG: nil, pic1PNG: nil, bootLogoPNG: bootLogoPNG,
+                                                   automaticProfiles: matchProfiles ? .bundled : nil)
                 try PSXConverter.convert(options: options, isCancelled: { token.isCancelled }) { p, msg in
                     DispatchQueue.main.async {
                         guard conversionToken === token, !token.isCancelled else { return }

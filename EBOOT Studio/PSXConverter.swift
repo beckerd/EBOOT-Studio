@@ -4,7 +4,7 @@
 //
 //  PSX BIN/CUE -> PSP EBOOT.PBP converter.
 //  Ported from pop-fe/popstation.py (Ronnie Sahlberg, LGPLv2.1). Supports
-//  multi-disc EBOOTs (up to 5 discs) and LibCrypt subchannel injection.
+//  multi-disc EBOOTs (up to 5 discs) and Q position overrides.
 //  Supports BIN/CUE CD audio and PSP ATRAC3 track tables.
 //
 
@@ -16,13 +16,12 @@ struct PSXConversionOptions {
     struct Disc {
         // Explicitly selected files. Preserve the supplied order without a CUE.
         var imageURLs: [URL]
-        var discID: String     // e.g. "SLUS00000"
+        var discID: String     // Empty requests detection after ECM decoding.
         // Optional pre-built TOC (e.g. from a .ccd). If nil, a fake single-track
         // TOC is generated from the image size.
         var toc: Data? = nil
-        // Optional subchannel blob (12 bytes per sector, Q subchannel).
-        // If a raw CloneCD .sub was supplied, this must be pre-extracted.
-        var subchannel: Data? = nil
+        var subURL: URL? = nil
+        var configURL: URL? = nil
         var cue: CueSheet? = nil
         var useRawAudio = false
     }
@@ -36,6 +35,7 @@ struct PSXConversionOptions {
     // Optional replacement for the POPS boot splash shown at launch.
     // Must fit within the stock logo slot; it is zero-padded to that size.
     var bootLogoPNG: Data? = nil
+    var automaticProfiles: POPSProfiles? = .bundled
 }
 
 enum PSXConverter {
@@ -59,7 +59,8 @@ enum PSXConverter {
 
         if isCancelled() { throw CancellationError() }
         for disc in options.discs {
-            if disc.imageURLs.contains(where: { SafeOutput.isSameFile($0, options.outputURL) }) {
+            let sources = disc.imageURLs + [disc.subURL, disc.configURL].compactMap { $0 }
+            if sources.contains(where: { SafeOutput.isSameFile($0, options.outputURL) }) {
                 throw PSXConversionError.overwritesInput
             }
         }
@@ -131,6 +132,27 @@ enum PSXConverter {
                 progress(baseProgress + p * ecmShare, "\(discLabel) \(pct)%")
             }
             effectiveDiscs[ref.discIndex].imageURLs[ref.urlIndex] = tmp
+        }
+
+        // A custom export ID changes metadata. Match the actual disc first
+        // so an override never selects a different executable’s settings.
+        var profiles = [Data?]()
+        for (index, disc) in effectiveDiscs.enumerated() {
+            if isCancelled() { throw CancellationError() }
+            guard let first = disc.imageURLs.first else { throw PSXConversionError.emptyImage }
+            let requested = disc.discID.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detected = PSXDiscID.detect(in: first)
+            effectiveDiscs[index].discID = requested.isEmpty ? (detected ?? "SLUS00000") : requested
+            if let url = disc.configURL {
+                let input = try FileHandle(forReadingFrom: url)
+                defer { try? input.close() }
+                guard let profile = try input.read(upToCount: 273), [140, 272].contains(profile.count) else {
+                    throw PSXConversionError.invalidProfile(disc: index + 1)
+                }
+                profiles.append(profile)
+            } else {
+                profiles.append(try options.automaticProfiles?.profile(for: detected ?? requested))
+            }
         }
 
         // 1) Build PARAM.SFO using the first disc's ID as the game ID.
@@ -217,6 +239,7 @@ enum PSXConverter {
             let label = discCount == 1 ? "Compressing disc image" : "Compressing disc \(discIndex + 1) of \(discCount)"
             try encodePSISO(
                 disc: disc,
+                profile: profiles[discIndex],
                 title: options.gameTitle,
                 out: out,
                 draft: draft,
@@ -280,6 +303,7 @@ enum PSXConverter {
 
     private static func encodePSISO(
         disc: PSXConversionOptions.Disc,
+        profile: Data?,
         title: String,
         out: FileHandle,
         draft: URL,
@@ -337,6 +361,10 @@ enum PSXConverter {
         let gid = normalizedDiscID(disc.discID)
         let idBytes = psisoDiscIDBytes(gid)
         block2.replaceSubrange(0..<idBytes.count, with: idBytes)
+        // A POPS profile belongs to this disc, starting at PSISO + 0x420.
+        if let profile {
+            block2.replaceSubrange(0x20..<(0x20 + profile.count), with: profile)
+        }
         try out.write(contentsOf: block2)
 
         // Block #3: TOC. Use a provided TOC (from CCD/etc) if available,
@@ -357,9 +385,10 @@ enum PSXConverter {
         var block5 = Data(count: 480)
         block5[8] = 0xff
         block5[9] = 0x07
-        if let t = title.data(using: .utf8) {
-            block5.replaceSubrange(12..<12 + min(t.count, block5.count - 12), with: t.prefix(block5.count - 12))
-        }
+        // Keep the title in its 128-byte field. A long title must never
+        // populate the optional subchannel pointer farther into this block.
+        let titleBytes = title.utf8.prefix(128)
+        block5.replaceSubrange(12..<(12 + titleBytes.count), with: titleBytes)
         try out.write(contentsOf: block5)
 
         // Blocks 6..16 padding.
@@ -373,12 +402,13 @@ enum PSXConverter {
         guard subFileOffset <= discStart else { throw PSXConversionError.discTooLarge }
         try out.write(contentsOf: Data(count: blockCount * 32))
 
-        // The Q subchannel must fit between this disc's block index and the
-        // first compressed sector. Never silently discard a supplied SUB.
-        if let sub = disc.subchannel {
-            guard !sub.isEmpty, sub.count.isMultiple(of: 12) else {
-                throw PSXConversionError.invalidSubchannel(disc: discNumber)
-            }
+        // Only the compact position overrides belong here. An ordinary disc
+        // needs no table, so leave the offset and record count zero.
+        let sub = try disc.subURL.map {
+            try SubchannelReader.table(from: $0, imageBytes: Int(fileSize), toc: toc,
+                                       disc: discNumber, isCancelled: isCancelled)
+        }
+        if let sub, !sub.isEmpty {
             let available = Int(discStart - subFileOffset)
             guard sub.count <= available else {
                 throw PSXConversionError.subchannelTooLarge(disc: discNumber, bytes: sub.count, available: available)
@@ -669,6 +699,9 @@ enum PSXConversionError: LocalizedError {
     case tocTooLarge
     case outputTooLarge
     case invalidSubchannel(disc: Int)
+    case subchannelMismatch(disc: Int, sectors: Int)
+    case invalidProfile(disc: Int)
+    case profileLibrary
     case subchannelTooLarge(disc: Int, bytes: Int, available: Int)
 
     var errorDescription: String? {
@@ -683,9 +716,15 @@ enum PSXConversionError: LocalizedError {
         case .tocTooLarge: return "The table of contents has too many entries for a PSP disc."
         case .outputTooLarge: return "The combined discs exceed the EBOOT file size limit. Convert fewer discs at a time."
         case .invalidSubchannel(let disc):
-            return "Disc \(disc) has an empty or incomplete SUB file. Choose a valid SUB file or remove it."
+            return "Disc \(disc) has unreadable or misaligned Q positions. Choose a matching CloneCD SUB and a raw 2352-byte disc image."
+        case .subchannelMismatch(let disc, let sectors):
+            return "The SUB file doesn’t match disc \(disc) (\(sectors) sectors). Choose a SUB from the same rip with 96, 16, or 12 bytes per sector."
+        case .invalidProfile(let disc):
+            return "The POPS profile for disc \(disc) must be a 140-byte or 272-byte .pspconfig file."
+        case .profileLibrary:
+            return "The built-in POPS profiles couldn’t be read. Reinstall EBOOT Studio or turn off automatic profiles."
         case .subchannelTooLarge(let disc, let bytes, let available):
-            return "Disc \(disc) has \(bytes) bytes of Q subchannel data, but only \(available) bytes fit. Choose a smaller compatible SUB file, or remove the SUB if the game doesn't need it."
+            return "Disc \(disc) needs \(bytes) bytes for Q position overrides, but only \(available) fit. Check that the SUB and track layout match this disc."
         case .bootScreenTooLarge: return "The boot screen image is too large for the logo slot."
         }
     }

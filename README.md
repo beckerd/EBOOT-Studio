@@ -40,7 +40,11 @@ The code for EBOOT Studio was written by Claude Fable 5, Anthropic's AI model. I
   - CUE support covers raw 2352-byte MODE1 and MODE2 data, AUDIO tracks, INDEX 00/01, and PREGAP. The converter flags missing files and unsupported layouts.
   - With one data track followed by audio tracks, **Include ATRAC3 for CD audio** adds encoded tracks alongside the raw sectors. Turn it off for raw audio only. Games and firmware can differ in CD audio playback.
   - Multi-disc games (up to 5 discs in one EBOOT)
-  - Q subchannel data from compatible `.sub` files. If the data exceeds the space available in the disc header, conversion stops and shows how much fits. Remove the SUB only if the game can run without it.
+  - Leave **Auto ID** blank to read the disc ID from `SYSTEM.CNF` during conversion, including after ECM decompression. A manual ID takes precedence. If detection fails, the converter uses its original placeholder ID.
+  - A matching CloneCD `.sub` can supply Q positions. The converter checks the file against the disc’s sector count, including CUE pregaps. It accepts 96-byte CloneCD, 16-byte PQ, and 12-byte Q records. Only differences from ordinary track timing use space in the PSP header. Invalid or oversized tables stop conversion.
+  - **Apply matching POPS profiles automatically** is on by default. The app looks up playback settings offline for each disc and embeds matches in the EBOOT. It checks the original disc ID first and uses a manually entered ID for lookup only if detection fails. Unmatched discs keep the default settings.
+  - To override a match, add a 140-byte or 272-byte `.pspconfig` file to that disc. A selected file takes precedence even when automatic matching is off. POPS profiles and SUB files serve different purposes.
+  - After conversion, look for **POPS profile embedded** in the editor. For multiple discs, hover over the count for details. The indicator reports what the file contains. Actual playback depends on firmware and the disc version.
   - Optional swap of the POPS launch splash for the classic PlayStation boot screen
 
 
@@ -51,7 +55,7 @@ Grab `EBOOT Studio.app` from the [Releases](../../releases) page. EBOOT Studio 1
 ## Usage
 
 1. Launch the app and drop your disc files (or an `EBOOT.PBP`, PSP ISO, or CSO) anywhere on the window.
-2. For conversions, set the title and disc ID, pick an opening screen, and hit **Convert…**.
+2. For conversions, set the title, leave the disc ID on automatic or enter it manually, pick an opening screen, and hit **Convert…**.
 3. Copy the resulting `EBOOT.PBP` to your PSP at `PSP/GAME/<anything>/EBOOT.PBP`. Edited ISOs and CSOs go in the `ISO` folder as usual.
 
 Games converted this way run under POPS, Sony's official PS1 emulator, on a PSP with custom firmware.
@@ -66,7 +70,9 @@ To run the regression tests, select the *EBOOT Studio Tests* scheme and choose *
 xcodebuild test -project 'EBOOT Studio.xcodeproj' -scheme 'EBOOT Studio Tests' -destination 'platform=macOS'
 ```
 
-Tests use temporary files and synthetic disc images. They cover interrupted saves, conflicting edits, discard prompts, low disk space, PBP offsets, CUE track layout, audio encoding, preview decoding, trimming, and cropping.
+Tests use temporary files and synthetic disc images. They cover interrupted saves, conflicting edits, discard prompts, low disk space, PBP offsets, CUE track layout, disc ID detection, POPS profiles, SUB position overrides, audio encoding, preview decoding, trimming, and cropping.
+
+The offline profile index is included in the project. To regenerate it, download the [pinned pop-fe source archive](https://codeload.github.com/sahlberg/pop-fe/tar.gz/3b84838a753282b495def6e4ba8f6d73e2aa06c9) and pass its local path to `python3 scripts/build-pops-profiles.py`. The script verifies the archive and indexes only unambiguous disc mappings. It does not run upstream code.
 
 ## Legal
 
@@ -77,6 +83,7 @@ The bundled popstation template blobs (`Resources/_*.bin`) originate from the po
 ## Credits
 
 - [pop-fe](https://github.com/sahlberg/pop-fe) by Ronnie Sahlberg (LGPL-2.1) — the PSX→PSP converter, CUE/CCD parsing, and template blobs are ported from it
+- [POPS profiles](https://github.com/sahlberg/pop-fe/tree/3b84838a753282b495def6e4ba8f6d73e2aa06c9/pspconfigs) from pop-fe and the PSP community, including Webardo and The_Ho. See the [source and modification notice](EBOOT%20Studio/Resources/POPS-Notice.txt).
 - `unecm.c` by Neill Corlett (GPLv2) — the ECM decoder is a Swift port
 - The PSP homebrew community's documentation of the PBP and PSAR formats
 - [FFmpeg](https://ffmpeg.org) (LGPL-2.1+) — the ATRAC3 encoder is written against its decoder, and the format's tables come from it

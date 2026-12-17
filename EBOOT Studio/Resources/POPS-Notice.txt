@@ -1,0 +1,15 @@
+POPS playback profiles
+
+Derived from the PSP settings and disc mappings in pop-fe by Ronnie Sahlberg
+and contributors, including Webardo, The_Ho and the POPS research community.
+The upstream project is distributed under the GNU Lesser General Public
+License, version 2.1. See LGPL-2.1.txt.
+
+Source
+https://github.com/sahlberg/pop-fe/tree/3b84838a753282b495def6e4ba8f6d73e2aa06c9
+Files used are gamedb.py and the PSP settings under pspconfigs/.
+
+EBOOT Studio repackages the settings for offline lookup. The profile bytes
+are unchanged. The index uses SHA-256 digests of disc IDs and omits entries
+with incomplete, missing or conflicting mappings. The generation script is
+scripts/build-pops-profiles.py in the EBOOT Studio source tree.
