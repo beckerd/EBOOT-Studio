@@ -8,7 +8,7 @@ A native macOS app for customizing the artwork of PSP games (`EBOOT.PBP` files, 
 
 EBOOT Studio is a GUI wrapper around two existing projects — [pop-fe](https://github.com/sahlberg/pop-fe) and Neill Corlett's `unecm` — with their conversion logic ported to Swift so everything runs natively, no external tools required.
 
-The code for EBOOT Studio was written by Claude Fable 5, Anthropic's AI model. If you are not comfortable with AI-written code, this is not a project for you.
+The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not comfortable with AI-written code, this is not a project for you.
 
 <img width="500"  alt="Screenshot 2026-08-15 at 6 40 38 PM" src="https://github.com/user-attachments/assets/1faff90e-0f0d-44d4-ad93-a98b8a0a62d7" />
 
