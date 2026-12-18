@@ -1,8 +1,6 @@
 # EBOOT Studio
 
-<img width="200"  alt="EBOOT Studio" src="https://github.com/user-attachments/assets/dbe63c60-ffb6-4996-b28b-d7d8cc50128f" />
-
-
+<img width="200" alt="icon_256" src="https://github.com/user-attachments/assets/a71ee610-52f5-45a0-9be4-3af3ae733727" />
 
 A native macOS app for customizing the artwork of PSP games (`EBOOT.PBP` files, ISOs, and CSOs) and converting PlayStation 1 disc images into PSP `EBOOT.PBP` files.
 
@@ -10,7 +8,7 @@ EBOOT Studio is a GUI wrapper around two existing projects — [pop-fe](https://
 
 The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not comfortable with AI-written code, this is not a project for you.
 
-<img width="500"  alt="Screenshot 2026-08-15 at 6 40 38 PM" src="https://github.com/user-attachments/assets/1faff90e-0f0d-44d4-ad93-a98b8a0a62d7" />
+<img width="500" alt="Screenshot 2026-12-18 at 12 16 46 PM" src="https://github.com/user-attachments/assets/10077a1e-74ff-4654-b330-961a192f646d" />
 
 ## Features
 <img width="500" alt="Screenshot 2026-08-15 at 6 58 19 PM" src="https://github.com/user-attachments/assets/a0faeea8-d848-4a8c-b882-9aa03aff782b" />
