@@ -21,9 +21,9 @@ The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not c
   - Rename the title shown on the PSP (`PARAM.SFO`) and export the existing images, video, and music.
   ISO edits use a clone when the file system supports it. On other volumes, allow enough free space for a full copy. CSOs stay compressed, with only the changed blocks recompressed.
 
-<img width="452" alt="Screenshot 2026-12-20 at 10 24 58 PM" src="https://github.com/user-attachments/assets/53473fab-2b6d-449c-a8d6-95aae888cce2" />
+<img width="352" alt="Screenshot 2026-12-20 at 10 24 58 PM" src="https://github.com/user-attachments/assets/53473fab-2b6d-449c-a8d6-95aae888cce2" />
 
-<img width="452"  alt="Screenshot 2026-12-20 at 10 25 28 PM" src="https://github.com/user-attachments/assets/5b15fdc3-f1d1-4129-857a-a1c9ecc15594" />
+<img width="352"  alt="Screenshot 2026-12-20 at 10 25 28 PM" src="https://github.com/user-attachments/assets/5b15fdc3-f1d1-4129-857a-a1c9ecc15594" />
 
 
 
