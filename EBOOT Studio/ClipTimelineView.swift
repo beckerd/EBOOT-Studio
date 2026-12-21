@@ -66,7 +66,6 @@ struct ClipTimelineView: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 24)
-        .background(focus == target ? trimColor.opacity(0.22) : .clear, in: Capsule())
         .contentShape(Rectangle())
         .onTapGesture {
             focus = target

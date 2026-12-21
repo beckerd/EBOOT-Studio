@@ -22,6 +22,7 @@ The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not c
   - Add, replace, or remove the music (`SND0.AT3`). Use a WAV, MP3, M4A, the sound from a video, or a ready-made AT3.
   - Drag the yellow handles on the filmstrip or waveform to select up to 15 seconds. Drag the selection to move it, or drag the white line to scrub. Click a handle or its **Start** or **End** time, then use the left or right arrow key to move that edge by 0.01 seconds.
   - Press Space to preview, then click **Use Clip**. When a video supplies both the icon and the music, both use the same selection. The app asks before replacing existing music.
+  - Click the pencil beside **Animated Icon** or **Music** to reopen a clip you imported in this window. The editor remembers your trim and framing through **Continue Editing**. Keep the original file in place. Closing the window or choosing **Start Over** clears the edit settings.
   - Click the play buttons to preview the actual animated icon and music before saving. Previews loop. Music previews cover the first two minutes of longer tracks. Ready-made PMF and AT3 files are kept as supplied.
   - Rename the title shown on the PSP (`PARAM.SFO`) and export the existing images, video, and music.
 

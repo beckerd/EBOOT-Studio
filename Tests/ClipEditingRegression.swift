@@ -2,6 +2,14 @@ import Foundation
 import Testing
 
 struct ClipEditingRegression {
+    @Test static func reopenedClipKeepsTrimAndFraming() {
+        let framing = VideoFraming(zoom: 2.25, x: 0.15, y: 0.7)
+        let saved = VideoTrim(start: 21.43, duration: 5.5, framing: framing)
+        #expect(saved.limited(to: 40) == saved)
+        #expect(saved.limited(to: 25) == VideoTrim(start: saved.start, duration: 25 - saved.start, framing: framing))
+        #expect(saved.limited(to: saved.start) == nil)
+    }
+
     @Test static func handlesPinTheOppositeCut() {
         let clip = VideoTrim(start: 20, duration: 10, framing: .init(zoom: 2))
         let range = 0.0...60

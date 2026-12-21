@@ -22,11 +22,13 @@ struct ContentView: View {
     @FocusState private var focus: FocusTarget?
     @State private var conversionRequest: ConversionRequest?
     @State private var trimRequest: TrimRequest?
+    @State private var clipEdits: [String: ClipEdit] = [:]
 
     private struct TrimRequest: Identifiable {
         let id = UUID()
-        let url: URL
+        let clip: ClipEdit
         let slot: ArtworkSlot
+        let isEditing: Bool
     }
 
     // Bundles the "open the converter" trigger and its pre-loaded URLs into
@@ -49,7 +51,7 @@ struct ContentView: View {
     @State private var convertTaskToken: CancelToken?
     // The sound of a video that became the icon, when the game already had
     // music and the user is being asked which to keep.
-    @State private var offeredMusic: Data?
+    @State private var offeredMusic: (data: Data, clip: ClipEdit)?
 
     enum FocusTarget {
         case editWorkflow, convertWorkflow, title
@@ -95,16 +97,26 @@ struct ContentView: View {
         } message: { message in
             Text(message)
         }
-        .alert("Use the video's sound as the music?", isPresented: offersMusic) {
-            Button("Replace Music") { useOfferedMusic() }
+        .alert("Use the video's sound as the music?", isPresented: offersMusic, presenting: offeredMusic) { offer in
+            Button("Replace Music") {
+                if let music = ArtworkSlot.named("SND0.AT3") {
+                    place(offer.data, in: music, clip: offer.clip)
+                }
+            }
             Button("Keep Current Music", role: .cancel) { offeredMusic = nil }
-        } message: {
+        } message: { _ in
             Text("This game already has music. The video's sound would take its place.")
         }
         .sheet(item: $trimRequest) { request in
-            VideoTrimView(url: request.url, audioOnly: request.slot.kind == .sound) { trim in
+            VideoTrimView(url: request.clip.url, audioOnly: request.slot.kind == .sound,
+                          initialTrim: request.isEditing ? request.clip.trim : nil) { trim in
                 trimRequest = nil
-                convert(request.url, for: request.slot, trim: trim)
+                if request.isEditing && request.clip.trim == trim { return }
+                let includeMusic = !request.isEditing ||
+                    request.clip.shouldRetimeMusic(for: trim, current: clipEdits["SND0.AT3"])
+                var clip = request.clip
+                clip.trim = trim
+                convert(clip, for: request.slot, includeMusic: includeMusic)
             } onCancel: {
                 trimRequest = nil
             }
@@ -215,6 +227,9 @@ struct ContentView: View {
                                     data: game?.sections[slot.section] ?? Data(),
                                     caution: caution(for: slot),
                                     onExport: { exportSection(slot) },
+                                    onEdit: clipEdits[slot.section].map { clip in
+                                        { editClip(clip, in: slot) }
+                                    },
                                     onReplace: { url in replaceSection(slot, from: url) },
                                     onRemove: slot.isExtra ? { removeSection(slot) } : nil
                                 )
@@ -465,6 +480,8 @@ struct ContentView: View {
     }
 
     private func show(_ file: GameFile, from url: URL, revision: FileRevision) {
+        clipEdits.removeAll()
+        offeredMusic = nil
         sourceRevision = revision
         game = file
         sourceURL = url
@@ -474,6 +491,8 @@ struct ContentView: View {
     }
 
     private func resetToEmpty() {
+        clipEdits.removeAll()
+        offeredMusic = nil
         game = nil
         sourceURL = nil
         sourceRevision = nil
@@ -653,9 +672,21 @@ struct ContentView: View {
 
     private func removeSection(_ slot: ArtworkSlot) {
         guard var updated = game else { return }
+        clipEdits[slot.section] = nil
         updated.sections[slot.section] = Data()
         game = updated
         hasArtworkChanges = true
+    }
+
+    private func editClip(_ clip: ClipEdit, in slot: ArtworkSlot) {
+        let scoped = clip.url.startAccessingSecurityScopedResource()
+        defer { if scoped { clip.url.stopAccessingSecurityScopedResource() } }
+        do {
+            try clip.checkSource()
+            trimRequest = TrimRequest(clip: clip, slot: slot, isEditing: true)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func replaceSection(_ slot: ArtworkSlot, from url: URL) {
@@ -664,38 +695,39 @@ struct ContentView: View {
         let didStart = url.startAccessingSecurityScopedResource()
         defer { if didStart { url.stopAccessingSecurityScopedResource() } }
 
-        // An ordinary video, GIF or sound is turned into the PSP's kind
-        // first. Only a file that's already of that kind goes in as it is.
-        if slot.kind != .image, !isReadyMade(url, for: slot) {
-            trimRequest = TrimRequest(url: url, slot: slot)
-            return
-        }
-
         do {
             if slot.kind == .image {
                 let current = game.sections[slot.section] ?? Data()
                 let size = PNGInspector.dimensions(current) ?? slot.imageSize
                 let png = try ArtworkImage.png(from: url, width: size.width, height: size.height)
                 place(png, in: slot)
-            } else {
+            } else if isReadyMade(url, for: slot) {
                 place(try Data(contentsOf: url), in: slot)
+            } else {
+                trimRequest = TrimRequest(clip: try ClipEdit(url: url), slot: slot, isEditing: false)
             }
         } catch {
             errorMessage = "Could not read replacement file: \(error.localizedDescription)"
         }
     }
 
-    private func place(_ data: Data, in slot: ArtworkSlot) {
-        guard var updated = game, updated.sections[slot.section] != data else { return }
+    @discardableResult
+    private func place(_ data: Data, in slot: ArtworkSlot, clip: ClipEdit? = nil) -> Bool {
+        guard var updated = game else { return false }
         do {
             try check(data, for: slot, replacing: updated.sections[slot.section] ?? Data())
         } catch {
             errorMessage = error.localizedDescription
-            return
+            return false
         }
+        // Two trims can encode to the same bytes. Keep the last accepted
+        // source settings without marking an unchanged save as edited.
+        clipEdits[slot.section] = clip
+        guard updated.sections[slot.section] != data else { return true }
         updated.sections[slot.section] = data
         game = updated
         hasArtworkChanges = true
+        return true
     }
 
     // Whether the file is already in the format `slot` holds, going by how
@@ -711,10 +743,10 @@ struct ContentView: View {
         }
     }
 
-    // Converts the file at `url` into what `slot` holds, in the background.
-    // A video headed for the animated icon brings its sound along as the
-    // music.
-    private func convert(_ url: URL, for slot: ArtworkSlot, trim: VideoTrim) {
+    // Always convert from the original media so edits don't compound quality loss.
+    private func convert(_ clip: ClipEdit, for slot: ArtworkSlot, includeMusic: Bool) {
+        let url = clip.url
+        let trim = clip.trim
         let token = CancelToken()
         convertTaskToken = token
         convertProgress = 0
@@ -731,14 +763,26 @@ struct ContentView: View {
             let isCancelled = { token.isCancelled }
             let result: Result<(icon: Data?, music: Data?), Error>
             do {
+                try clip.checkSource()
+                let icon: Data?
+                let music: Data?
                 if makesIcon {
-                    let icon = try await AnimatedIcon.make(from: url, trim: trim, progress: { report($0 * 0.75) }, isCancelled: isCancelled)
-                    // A GIF or a silent video simply has no sound to give.
-                    let music = try? await MenuMusic.make(from: url, trim: trim, progress: { report(0.75 + $0 * 0.25) }, isCancelled: isCancelled)
-                    result = .success((icon, music))
+                    let share = includeMusic ? 0.75 : 1.0
+                    icon = try await AnimatedIcon.make(from: url, trim: trim, progress: { report($0 * share) }, isCancelled: isCancelled)
+                    if includeMusic {
+                        // A GIF or a silent video simply has no sound to give.
+                        music = try? await MenuMusic.make(from: url, trim: trim, progress: {
+                            report(0.75 + $0 * 0.25)
+                        }, isCancelled: isCancelled)
+                    } else {
+                        music = nil
+                    }
                 } else {
-                    result = .success((nil, try await MenuMusic.make(from: url, trim: trim, progress: report, isCancelled: isCancelled)))
+                    icon = nil
+                    music = try await MenuMusic.make(from: url, trim: trim, progress: report, isCancelled: isCancelled)
                 }
+                try clip.checkSource()
+                result = .success((icon, music))
             } catch {
                 result = .failure(error)
             }
@@ -750,26 +794,19 @@ struct ContentView: View {
                 convertTaskToken = nil
                 switch result {
                 case .success(let made):
-                    if let icon = made.icon { place(icon, in: slot) }
+                    if let icon = made.icon, !place(icon, in: slot, clip: clip) { return }
                     guard let music = made.music, let musicSlot = ArtworkSlot.named("SND0.AT3") else { return }
                     // Music that's already there isn't replaced unasked.
                     if makesIcon, game?.sections[musicSlot.section]?.isEmpty == false {
-                        offeredMusic = music
+                        offeredMusic = (music, clip)
                     } else {
-                        place(music, in: musicSlot)
+                        place(music, in: musicSlot, clip: clip)
                     }
                 case .failure(let error):
                     errorMessage = error.localizedDescription
                 }
             }
         }
-    }
-
-    // Puts the sound that came with a video in place of the game's music.
-    private func useOfferedMusic() {
-        guard let music = offeredMusic, let slot = ArtworkSlot.named("SND0.AT3") else { return }
-        offeredMusic = nil
-        place(music, in: slot)
     }
 
     private func cancelConversion() {
@@ -904,6 +941,7 @@ private struct ArtworkRow: View {
     // A warning about what's here, if there's one to give.
     let caution: String?
     let onExport: () -> Void
+    let onEdit: (() -> Void)?
     let onReplace: (URL) -> Void
     // Nil where the game can't do without the file.
     let onRemove: (() -> Void)?
@@ -918,6 +956,19 @@ private struct ArtworkRow: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(slot.title)
                         .font(.headline)
+                    if let onEdit, !data.isEmpty {
+                        Button(action: onEdit) {
+                            Image(systemName: "pencil")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 20, height: 20)
+                        }
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.circle)
+                        .fixedSize()
+                        .accessibilityLabel("Edit \(slot.title) clip")
+                        .help("Edit \(slot.title) clip")
+                    }
                     Spacer()
                     Text(slot.section)
                         .font(.caption.monospaced())

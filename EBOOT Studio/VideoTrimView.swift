@@ -10,6 +10,7 @@ import SwiftUI
 struct VideoTrimView: View {
     let url: URL
     let audioOnly: Bool
+    var initialTrim: VideoTrim? = nil
     let onApply: (VideoTrim) -> Void
     let onCancel: () -> Void
 
@@ -260,17 +261,17 @@ struct VideoTrimView: View {
     private func loadSource() async {
         scoped = url.startAccessingSecurityScopedResource()
         do {
+            let duration: TimeInterval
             if !audioOnly && url.pathExtension.lowercased() == "gif" {
                 let url = url
                 let source = try await Task.detached { try GIFPreviewSource(url: url) }.value
                 guard !Task.isCancelled else { return }
                 gif = source
                 hasVideo = true
-                total = source.timeline.duration
-                selection.duration = min(total, VideoTrim.maximumDuration)
+                duration = source.timeline.duration
             } else {
                 let asset = AVURLAsset(url: url)
-                let duration = try await asset.load(.duration).seconds
+                duration = try await asset.load(.duration).seconds
                 guard duration.isFinite, duration > 0 else { throw AnimatedIconError.unreadable }
                 let video = try await asset.loadTracks(withMediaType: .video)
                 if audioOnly {
@@ -288,11 +289,15 @@ struct VideoTrimView: View {
                 }
                 guard !Task.isCancelled else { return }
                 hasVideo = !video.isEmpty
-                total = duration
-                selection.duration = min(total, VideoTrim.maximumDuration)
                 player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-                seek(to: 0)
             }
+            guard let clip = (initialTrim ?? VideoTrim()).limited(to: duration) else {
+                error = "The selected clip is outside the source. Choose the file again to select a new clip."
+                return
+            }
+            total = duration
+            selection = clip
+            seek(to: clip.start)
         } catch {
             self.error = error.localizedDescription
         }
