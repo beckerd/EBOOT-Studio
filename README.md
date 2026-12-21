@@ -11,27 +11,21 @@ The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not c
 <img width="500" alt="Screenshot 2026-12-18 at 12 16 46 PM" src="https://github.com/user-attachments/assets/10077a1e-74ff-4654-b330-961a192f646d" />
 
 ## Features
-<img width="500" alt="Screenshot 2026-08-15 at 6 58 19 PM" src="https://github.com/user-attachments/assets/a0faeea8-d848-4a8c-b882-9aa03aff782b" />
+
+<img width="452"  alt="Screenshot 2026-12-20 at 10 25 21 PM" src="https://github.com/user-attachments/assets/ab3f8e3d-2802-4319-ad88-0d97fe3f1aff" />
 
 - **Edit an existing PBP, ISO, or CSO**
   - Replace the game icon (`ICON0.PNG`), background (`PIC1.PNG`), or info panel (`PIC0.PNG`). The editor rotates, resizes, and center-crops images to fit the original artwork. Empty slots use 144 × 80, 480 × 272, and 310 × 180 pixels respectively.
-  - Add, replace, or remove the animated icon (`ICON1.PMF`). Use an MP4, MOV, GIF, or a ready-made 144 × 80 PMF.
-  - Use the **Crop** menu for videos and GIFs. **Fill** crops to the icon’s 144 × 80 shape while keeping the original proportions. Pinch, double-click, or use the zoom slider to crop out black bars. Drag the preview to reposition the picture. **Fit** shows the whole frame with padding when needed. **Stretch** changes the proportions to fill the icon.
+  - Add, replace, or remove the animated icon (`ICON1.PMF`). Use an MP4, MOV, GIF, or a ready-made 144 × 80 PMF. Use the built in video editor to customize your video icon.
   - Add, replace, or remove the music (`SND0.AT3`). Use a WAV, MP3, M4A, the sound from a video, or a ready-made AT3.
-  - Drag the yellow handles on the filmstrip or waveform to select up to 15 seconds. Drag the selection to move it, or drag the white line to scrub. Click a handle or its **Start** or **End** time, then use the left or right arrow key to move that edge by 0.01 seconds.
-  - Press Space to preview, then click **Use Clip**. When a video supplies both the icon and the music, both use the same selection. The app asks before replacing existing music.
-  - Click the pencil beside **Animated Icon** or **Music** to reopen a clip you imported in this window. The editor remembers your trim and framing through **Continue Editing**. Keep the original file in place. Closing the window or choosing **Start Over** clears the edit settings.
-  - Click the play buttons to preview the actual animated icon and music before saving. Previews loop. Music previews cover the first two minutes of longer tracks. Ready-made PMF and AT3 files are kept as supplied.
   - Rename the title shown on the PSP (`PARAM.SFO`) and export the existing images, video, and music.
-
-  The app warns when the icon and music together exceed about 500 kB, which can prevent playback in the PSP menu. It checks PBP section offsets on open and asks before discarding edits on **Start Over**, window close, or quit.
-
-  Saves and conversions check available space and use a temporary file on the destination disk. Compressed sizes vary, so conversion also checks space as it runs. The app replaces the destination only after writing finishes. If you cancel before replacement, the existing file stays intact. If another window saved the same game, reopen it before overwriting it.
-
   ISO edits use a clone when the file system supports it. On other volumes, allow enough free space for a full copy. CSOs stay compressed, with only the changed blocks recompressed.
 
+<img width="452" alt="Screenshot 2026-12-20 at 10 24 58 PM" src="https://github.com/user-attachments/assets/53473fab-2b6d-449c-a8d6-95aae888cce2" />
 
-<img width="500" alt="Screenshot 2026-08-15 at 7 18 17 PM" src="https://github.com/user-attachments/assets/41a96921-e70c-4178-a8b3-a616d45cb057" />
+<img width="452"  alt="Screenshot 2026-12-20 at 10 25 28 PM" src="https://github.com/user-attachments/assets/5b15fdc3-f1d1-4129-857a-a1c9ecc15594" />
+
+
 
 
 - **Convert PSX → PSP** — turn a PS1 disc rip into a ready-to-use `EBOOT.PBP`:
