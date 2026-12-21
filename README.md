@@ -1,4 +1,4 @@
-# EBOOT Studio - PSP Icon Editor
+# EBOOT Studio - PSP Game Icon Editor
 
 <img width="200" alt="icon_256" src="https://github.com/user-attachments/assets/a71ee610-52f5-45a0-9be4-3af3ae733727" />
 
