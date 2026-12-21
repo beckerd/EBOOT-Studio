@@ -14,33 +14,31 @@ struct VideoTrimView: View {
     let onCancel: () -> Void
 
     @State private var total: TimeInterval = 0
-    @State private var start: TimeInterval = 0
-    @State private var length = VideoTrim.maximumDuration
+    @State private var selection = VideoTrim()
     @State private var position: TimeInterval = 0
     @State private var playing = false
     @State private var player: AVPlayer?
     @State private var hasVideo = false
     @State private var sourceSize: CGSize = .zero
-    @State private var framing = VideoFraming()
-    @GestureState private var drag: CGSize = .zero
+    @GestureState private var adjustment: VideoFraming?
+    @State private var slidingZoom = false
     @State private var gif: GIFPreviewSource?
     @State private var gifImage: CGImage?
     @State private var scoped = false
     @State private var error: String?
 
-    private var selection: VideoTrim {
-        VideoTrim(start: start, duration: min(length, total - start), framing: framing)
-    }
+    private let canvas = CGSize(width: 540, height: 300)
+    private var crop: VideoFraming { adjustment ?? selection.framing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(audioOnly ? "Trim Music" : "Trim & Crop Animated Icon")
+                Text(audioOnly ? "Trim Music" : "Edit Animated Icon")
                     .font(.system(size: 22, weight: .bold))
                 HStack {
                     Text(url.lastPathComponent).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    if total > 0 { Text(clock(total)).monospacedDigit() }
+                    if total > 0 { Text(ClipTimelineView.clock(total)).monospacedDigit() }
                 }
                 .foregroundStyle(.secondary)
                 .font(.callout)
@@ -50,10 +48,13 @@ struct VideoTrimView: View {
             } else if total == 0 {
                 ProgressView("Opening…").frame(maxWidth: .infinity, minHeight: 100)
             } else {
-                preview
-                transport
-                if !audioOnly { framingControls }
-                controls
+                if hasVideo { preview }
+                playbackControls
+                ClipTimelineView(url: url, audioOnly: audioOnly, total: total, clip: selection,
+                                 position: position) { clip, time in
+                    selection = clip
+                    seek(to: time)
+                }
                 Divider()
             }
             HStack {
@@ -66,7 +67,7 @@ struct VideoTrimView: View {
             }
             .controlSize(.large)
         }
-        .frame(width: 432)
+        .frame(width: canvas.width)
         .padding(22)
         .task { await loadSource() }
         .task(id: playing) { if playing { await followPlayback() } }
@@ -79,181 +80,181 @@ struct VideoTrimView: View {
 
     private var preview: some View {
         Color.black
-            .frame(height: hasVideo ? 240 : 72)
+            .frame(height: canvas.height)
             .overlay {
-                if audioOnly, hasVideo, let player {
+                if audioOnly, let player {
                     MoviePreview(player: player, gravity: .resizeAspect)
-                } else if hasVideo {
-                    GeometryReader { geometry in
-                        framedPreview(in: geometry.size)
-                    }
                 } else {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 32))
-                        .symbolEffect(.variableColor, options: .repeating, isActive: playing)
-                        .foregroundStyle(.white)
+                    picture
+                        .allowsHitTesting(false)
+                    if crop.mode == .fill {
+                        cropSurface
+                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 10))
     }
 
-    private func framedPreview(in canvas: CGSize) -> some View {
-        let crop = framing.moved(by: drag, source: sourceSize, canvas: canvas)
+    @ViewBuilder private var picture: some View {
         let rect = crop.placement(of: sourceSize, in: canvas)
-        return ZStack {
-            if let gif {
-                let index = gif.timeline.index(at: position)
-                Color.clear
-                    .overlay {
-                        if let gifImage {
-                            Image(decorative: gifImage, scale: 1)
-                                .resizable()
-                                .frame(width: rect.width, height: rect.height)
-                                .position(x: rect.midX, y: rect.midY)
-                        }
+        if let gif {
+            Color.clear
+                .overlay {
+                    if let gifImage {
+                        Image(decorative: gifImage, scale: 1)
+                            .resizable()
+                            .frame(width: rect.width, height: rect.height)
+                            .position(x: rect.midX, y: rect.midY)
                     }
-                    .task(id: index) {
-                        let image = await gif.thumbnail(at: index)
-                        guard !Task.isCancelled, let image else { return }
-                        sourceSize = CGSize(width: image.width, height: image.height)
-                        gifImage = image
-                    }
-                    .allowsHitTesting(false)
-            } else if let player {
-                MoviePreview(player: player, gravity: .resize)
-                    .frame(width: rect.width, height: rect.height)
-                    .position(x: rect.midX, y: rect.midY)
-                    .allowsHitTesting(false)
-            }
-            if crop.mode == .fill {
-                Color.clear
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 1)
-                        .updating($drag) { value, state, _ in state = value.translation }
-                        .onEnded { value in
-                            framing = framing.moved(by: value.translation, source: sourceSize, canvas: canvas)
-                        })
-                    .focusable()
-                    .accessibilityLabel("Crop position")
-                    .accessibilityHint("Drag or use the arrow keys to move the picture.")
-                    .onMoveCommand { direction in
-                        let step: CGSize
-                        switch direction {
-                        case .up: step = CGSize(width: 0, height: -6)
-                        case .down: step = CGSize(width: 0, height: 6)
-                        case .left: step = CGSize(width: -6, height: 0)
-                        case .right: step = CGSize(width: 6, height: 0)
-                        @unknown default: return
-                        }
-                        framing = framing.moved(by: step, source: sourceSize, canvas: canvas)
-                    }
-            }
-        }
-        .frame(width: canvas.width, height: canvas.height)
-        .clipped()
-    }
-
-    private var framingControls: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 10) {
-                Text("Crop").frame(width: 48, alignment: .leading)
-                Picker("Crop", selection: $framing.mode) {
-                    Text("Fill").tag(VideoFraming.Mode.fill)
-                    Text("Fit").tag(VideoFraming.Mode.fit)
-                    Text("Stretch").tag(VideoFraming.Mode.stretch)
                 }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-            }
-            HStack(spacing: 10) {
-                Text("Zoom").frame(width: 48, alignment: .leading)
-                Slider(value: framing.mode == .fill ? $framing.zoom : .constant(1), in: VideoFraming.zoomRange)
-                    .accessibilityLabel("Crop zoom")
-                    .disabled(framing.mode != .fill)
-                Text(String(format: "%.2f×", framing.mode == .fill ? framing.zoom : 1))
-                    .monospacedDigit()
-                    .frame(minWidth: 48, alignment: .trailing)
-                Button("Reset Crop") { framing = VideoFraming() }
-                    .disabled(framing == VideoFraming())
-            }
-            Text(framingHint).foregroundStyle(.secondary)
-        }
-        .font(.callout)
-    }
-
-    private var framingHint: String {
-        switch framing.mode {
-        case .fill: "Drag to reposition the picture. Zoom in to crop out black bars."
-        case .fit: "Show the whole picture with black bars where needed."
-        case .stretch: "Show the whole picture by stretching it to fill the icon."
+                .task(id: gif.timeline.index(at: previewTime(position))) {
+                    // Several drag events can arrive before SwiftUI starts
+                    // the task. Decode the latest playhead position.
+                    let index = gif.timeline.index(at: previewTime(position))
+                    let image = await gif.thumbnail(at: index)
+                    guard !Task.isCancelled, let image else { return }
+                    sourceSize = CGSize(width: image.width, height: image.height)
+                    gifImage = image
+                }
+        } else if let player {
+            MoviePreview(player: player, gravity: .resize)
+                .frame(width: rect.width, height: rect.height)
+                .position(x: rect.midX, y: rect.midY)
         }
     }
 
-    private var transport: some View {
-        HStack(spacing: 12) {
+    private var cropSurface: some View {
+        Color.clear
+            .contentShape(Rectangle())
+            .overlay {
+                if adjustment != nil || slidingZoom {
+                    Path { path in
+                        for fraction in [1.0 / 3, 2.0 / 3] {
+                            let x = canvas.width * fraction
+                            let y = canvas.height * fraction
+                            path.move(to: CGPoint(x: x, y: 0))
+                            path.addLine(to: CGPoint(x: x, y: canvas.height))
+                            path.move(to: CGPoint(x: 0, y: y))
+                            path.addLine(to: CGPoint(x: canvas.width, y: y))
+                        }
+                    }
+                    .stroke(.white.opacity(0.75), lineWidth: 1)
+                    .shadow(color: .black, radius: 1)
+                    .allowsHitTesting(false)
+                }
+            }
+            .gesture(DragGesture(minimumDistance: 2)
+                .updating($adjustment) { value, state, _ in
+                    state = moved(value.translation)
+                }
+                .onEnded { selection.framing = moved($0.translation) })
+            .simultaneousGesture(MagnifyGesture()
+                .updating($adjustment) { value, state, _ in
+                    state = magnified(value)
+                }
+                .onEnded { selection.framing = magnified($0) })
+            .simultaneousGesture(SpatialTapGesture(count: 2).onEnded { value in
+                selection.framing = selection.framing.zoomed(to: crop.zoom > 1 ? 1 : 2,
+                                                             around: value.location, source: sourceSize, canvas: canvas)
+            })
+            .focusable()
+            .accessibilityLabel("Crop position")
+            .accessibilityHint("Drag or use arrow keys to move the picture. Pinch or double-click to zoom.")
+            .help("Drag to reposition • Pinch or double-click to zoom")
+            .onMoveCommand { direction in
+                let step: CGSize
+                switch direction {
+                case .up: step = CGSize(width: 0, height: -6)
+                case .down: step = CGSize(width: 0, height: 6)
+                case .left: step = CGSize(width: -6, height: 0)
+                case .right: step = CGSize(width: 6, height: 0)
+                @unknown default: return
+                }
+                selection.framing = moved(step)
+            }
+    }
+
+    private func moved(_ translation: CGSize) -> VideoFraming {
+        selection.framing.moved(by: translation, source: sourceSize, canvas: canvas)
+    }
+
+    private func magnified(_ value: MagnifyGesture.Value) -> VideoFraming {
+        let anchor = CGPoint(x: value.startAnchor.x * canvas.width, y: value.startAnchor.y * canvas.height)
+        return selection.framing.zoomed(to: selection.framing.zoom * value.magnification,
+                                        around: anchor, source: sourceSize, canvas: canvas)
+    }
+
+    private func zoom(to value: CGFloat) {
+        selection.framing = selection.framing.zoomed(to: value, around: CGPoint(x: canvas.width / 2, y: canvas.height / 2),
+                                                     source: sourceSize, canvas: canvas)
+    }
+
+    private var playbackControls: some View {
+        HStack(spacing: 10) {
             Button(action: togglePlayback) {
                 Image(systemName: playing ? "pause.fill" : "play.fill")
-                    .frame(width: 18, height: 18)
+                    .font(.body.bold())
+                    .frame(width: 30, height: 30)
+                    .background(.primary.opacity(0.09), in: Circle())
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.space, modifiers: [])
             .accessibilityLabel(playing ? "Pause" : "Play selection")
-            Slider(value: Binding(get: { position }, set: seek), in: start...selection.end)
-                .accessibilityLabel("Preview position")
-            Text(clock(position))
+            .help("Play or pause the selection (Space)")
+            Text(ClipTimelineView.clock(position))
                 .monospacedDigit()
-                .font(.callout)
+                .fontWeight(.medium)
+            if !audioOnly {
+                Spacer(minLength: 24)
+                framingControls
+            }
         }
     }
 
-    private var controls: some View {
-        VStack(spacing: 8) {
-            HStack {
-                Text("Choose up to 15 seconds.").foregroundStyle(.secondary)
-                Spacer()
-                Button(audioOnly ? "Reset" : "Reset Trim") {
-                    start = 0
-                    length = VideoTrim.maximumDuration
-                    seek(to: 0)
+    private var framingControls: some View {
+        HStack(spacing: 16) {
+            Picker("Crop", selection: $selection.framing.mode) {
+                Text("Fill").tag(VideoFraming.Mode.fill)
+                Text("Fit").tag(VideoFraming.Mode.fit)
+                Text("Stretch").tag(VideoFraming.Mode.stretch)
+            }
+            .pickerStyle(.menu)
+            .frame(width: 130)
+            .help("Fill crops to the icon. Fit preserves the full frame. Stretch changes the proportions.")
+            Group {
+                if crop.mode == .fill {
+                    HStack(spacing: 8) {
+                        zoomButton(-0.1)
+                        Slider(value: Binding(get: { crop.zoom }, set: zoom), in: VideoFraming.zoomRange,
+                               onEditingChanged: { slidingZoom = $0 })
+                            .accessibilityLabel("Crop zoom")
+                            .help("Zoom to crop out black bars. Drag the picture to reposition it.")
+                        zoomButton(0.1)
+                        Text(String(format: "%.2f×", crop.zoom))
+                            .monospacedDigit()
+                            .frame(width: 46, alignment: .trailing)
+                    }
+                } else {
+                    Text(crop.mode == .fit ? "Show the full frame with padding." : "Stretch the full frame to fit the icon.")
+                        .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.link)
             }
-            .font(.callout)
-
-            let minimum = min(total, 0.1)
-            timeControl("Start", value: start, minimum: 0, maximum: total - minimum) { value in
-                start = value
-                seek(to: value)
-            }
-            timeControl("Length", value: selection.duration, minimum: minimum,
-                        maximum: min(total - start, VideoTrim.maximumDuration)) { value in
-                length = value
-                // Show the last frame of the proposed cut. Playback will
-                // restart at the beginning of the selection.
-                seek(to: selection.end)
-            }
+            .frame(width: 228)
         }
+        .font(.callout)
     }
 
-    private func timeControl(_ label: String, value: Double, minimum: Double, maximum: Double,
-                             set: @escaping (Double) -> Void) -> some View {
-        let binding = Binding(get: { value }, set: { set(max(minimum, min(maximum, $0))) })
-        // SwiftUI sliders need a nonempty interval even when disabled.
-        let range = minimum...max(minimum + 0.0001, maximum)
-        return HStack(spacing: 10) {
-            Text(label).frame(width: 48, alignment: .leading)
-            Slider(value: binding, in: range)
-                .accessibilityLabel(label)
-            Text(clock(value)).monospacedDigit().frame(minWidth: 66, alignment: .trailing)
-            Stepper(label, value: binding, in: range, step: 0.1)
-                .labelsHidden()
+    private func zoomButton(_ step: CGFloat) -> some View {
+        Button { zoom(to: crop.zoom + step) } label: {
+            Image(systemName: step < 0 ? "minus.circle" : "plus.circle")
+                .font(.body)
+                .frame(width: 20, height: 22)
         }
-        .disabled(maximum <= minimum + 0.0001)
-    }
-
-    private func clock(_ seconds: Double) -> String {
-        let ticks = Int((seconds * 100).rounded())
-        return String(format: "%d:%02d.%02d", ticks / 6000, ticks / 100 % 60, ticks % 100)
+        .disabled(step < 0 ? crop.zoom <= VideoFraming.zoomRange.lowerBound : crop.zoom >= VideoFraming.zoomRange.upperBound)
+        .buttonStyle(.borderless)
+        .buttonRepeatBehavior(.enabled)
+        .accessibilityLabel(step < 0 ? "Zoom out" : "Zoom in")
+        .help(step < 0 ? "Zoom out" : "Zoom in")
     }
 
     private func loadSource() async {
@@ -266,6 +267,7 @@ struct VideoTrimView: View {
                 gif = source
                 hasVideo = true
                 total = source.timeline.duration
+                selection.duration = min(total, VideoTrim.maximumDuration)
             } else {
                 let asset = AVURLAsset(url: url)
                 let duration = try await asset.load(.duration).seconds
@@ -287,6 +289,7 @@ struct VideoTrimView: View {
                 guard !Task.isCancelled else { return }
                 hasVideo = !video.isEmpty
                 total = duration
+                selection.duration = min(total, VideoTrim.maximumDuration)
                 player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
                 seek(to: 0)
             }
@@ -300,12 +303,17 @@ struct VideoTrimView: View {
         playing = false
     }
 
+    // The end is exclusive. Show the last frame inside the cut for both
+    // movies and GIFs while keeping the playhead exactly on the handle.
+    private func previewTime(_ seconds: TimeInterval) -> TimeInterval {
+        max(selection.start, min(seconds, selection.end - 0.001))
+    }
+
     private func seek(to seconds: TimeInterval) {
         pause()
         position = seconds
-        let end = selection.end
-        player?.currentItem?.forwardPlaybackEndTime = CMTime(seconds: end, preferredTimescale: 30_000)
-        let time = CMTime(seconds: min(seconds, max(start, end - 0.001)), preferredTimescale: 30_000)
+        player?.currentItem?.forwardPlaybackEndTime = CMTime(seconds: selection.end, preferredTimescale: 30_000)
+        let time = CMTime(seconds: previewTime(seconds), preferredTimescale: 30_000)
         player?.seek(to: time, toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
@@ -313,7 +321,7 @@ struct VideoTrimView: View {
         if playing {
             pause()
         } else {
-            if position >= selection.end - 0.001 { seek(to: start) }
+            if position >= selection.end - 0.001 { seek(to: selection.start) }
             playing = true
             player?.play()
         }
@@ -333,7 +341,7 @@ struct VideoTrimView: View {
                     return
                 }
                 let current = player.currentTime().seconds
-                if current.isFinite { position = max(start, min(selection.end, current)) }
+                if current.isFinite { position = max(selection.start, min(selection.end, current)) }
             } else {
                 position = min(selection.end, base + ProcessInfo.processInfo.systemUptime - began)
             }
@@ -377,7 +385,7 @@ private actor GIFPreviewSource {
         guard !Task.isCancelled else { return nil }
         let options: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceThumbnailMaxPixelSize: 864
+            kCGImageSourceThumbnailMaxPixelSize: 1008
         ]
         return CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary)
     }

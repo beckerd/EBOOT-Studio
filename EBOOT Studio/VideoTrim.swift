@@ -15,6 +15,35 @@ nonisolated struct VideoTrim: Equatable, Sendable {
 
     var end: TimeInterval { start + duration }
 
+    enum Adjustment {
+        case start, end, move
+    }
+
+    // Each handle pins the other cut. Moving the clip keeps both cuts the
+    // same distance apart, even when the clip is already 15 seconds long.
+    func adjusting(_ adjustment: Adjustment, to time: TimeInterval, in range: ClosedRange<Double>) -> Self {
+        let minimum = min(0.1, range.upperBound - range.lowerBound)
+        var clip = self
+        switch adjustment {
+        case .start:
+            clip.start = max(range.lowerBound, end - Self.maximumDuration, min(time, end - minimum))
+            clip.duration = end - clip.start
+        case .end:
+            clip.duration = min(range.upperBound - start, Self.maximumDuration, max(minimum, time - start))
+        case .move:
+            clip.start = max(range.lowerBound, min(time, range.upperBound - duration))
+        }
+        return clip
+    }
+
+    func nudged(_ adjustment: Adjustment, forward: Bool, in range: ClosedRange<Double>) -> Self {
+        let time = adjustment == .end ? end : start
+        let ticks: Double = adjustment == .move ? 10 : 1
+        // Preserve any fraction of a hundredth left by dragging a handle.
+        let target = (time * 100 + (forward ? ticks : -ticks)) / 100
+        return adjusting(adjustment, to: target, in: range)
+    }
+
     func limited(to total: TimeInterval) -> VideoTrim? {
         guard total.isFinite, start.isFinite, start >= 0, start < total,
               duration.isFinite, duration > 0 else { return nil }
@@ -71,6 +100,25 @@ nonisolated struct VideoFraming: Equatable, Sendable {
         if rect.height > canvas.height {
             result.y = min(1, max(0, y - drag.height / (rect.height - canvas.height)))
         }
+        return result
+    }
+
+    // Keep the source pixel under the pointer in place until a picture
+    // edge reaches the canvas. The encoder still receives normalized pan.
+    func zoomed(to value: CGFloat, around anchor: CGPoint, source: CGSize, canvas: CGSize) -> Self {
+        guard mode == .fill else { return self }
+        let old = placement(of: source, in: canvas)
+        guard !old.isEmpty else { return self }
+        var result = self
+        result.zoom = min(Self.zoomRange.upperBound, max(Self.zoomRange.lowerBound, value))
+        let new = result.placement(of: source, in: canvas)
+        func offset(_ point: CGFloat, _ origin: CGFloat, _ before: CGFloat, _ after: CGFloat, _ extent: CGFloat) -> CGFloat {
+            guard after > extent else { return 0.5 }
+            let scaled = (point - origin) * after / before
+            return min(1, max(0, (scaled - point) / (after - extent)))
+        }
+        result.x = offset(anchor.x, old.minX, old.width, new.width, canvas.width)
+        result.y = offset(anchor.y, old.minY, old.height, new.height, canvas.height)
         return result
     }
 }
