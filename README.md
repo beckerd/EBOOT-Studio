@@ -50,7 +50,7 @@ The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not c
 
 ## Download
 
-Grab `EBOOT Studio.app` from the [Releases](../../releases) page. EBOOT Studio 1.1 requires macOS 26.5 or later on Apple Silicon or Intel.
+Grab `EBOOT Studio.app` from the [Releases](../../releases) page. EBOOT Studio 1.2 requires macOS 26.5 or later on Apple Silicon or Intel.
 
 ## Usage
 
