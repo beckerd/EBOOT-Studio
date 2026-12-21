@@ -947,6 +947,7 @@ private struct ArtworkRow: View {
     let onRemove: (() -> Void)?
 
     @State private var isTargeted = false
+    @State private var isEditHovered = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 18) {
@@ -959,13 +960,17 @@ private struct ArtworkRow: View {
                     if let onEdit, !data.isEmpty {
                         Button(action: onEdit) {
                             Image(systemName: "pencil")
-                                .font(.system(size: 15, weight: .bold))
+                                .font(.system(size: 14, weight: .semibold))
                                 .foregroundStyle(.primary)
-                                .frame(width: 20, height: 20)
+                                .frame(width: 24, height: 22)
+                                .background(Color.primary.opacity(isEditHovered ? 0.09 : 0), in: Circle().inset(by: -2))
+                                .animation(.easeInOut(duration: 0.12), value: isEditHovered)
+                                .contentShape(Rectangle().inset(by: -2))
                         }
-                        .buttonStyle(.bordered)
-                        .buttonBorderShape(.circle)
+                        .buttonStyle(.plain)
                         .fixedSize()
+                        .pointerStyle(.link)
+                        .onHover { isEditHovered = $0 }
                         .accessibilityLabel("Edit \(slot.title) clip")
                         .help("Edit \(slot.title) clip")
                     }
