@@ -89,7 +89,7 @@ internal sealed partial class StudioViewModel(IDialogs dialogs) : ObservableObje
     [RelayCommand]
     private async Task ChooseGameAsync()
     {
-        if (IsFree) await OpenAsync(await dialogs.OpenFilesAsync(FileKind.Games));
+        if (IsFree && IsWelcoming) await OpenAsync(await dialogs.OpenFilesAsync(FileKind.Games));
     }
 
     [RelayCommand]

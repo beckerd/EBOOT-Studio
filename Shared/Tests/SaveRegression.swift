@@ -104,7 +104,10 @@ struct SaveRegression {
             let original = Data("Game".utf8)
             try original.write(to: source)
             try FileManager.default.linkItem(at: source, to: link)
-            for destination in [source, link] {
+            // On Windows and most Macs, this is another way to write the same name.
+            let respelled = folder.appendingPathComponent("GAME.pbp")
+            let isSameName = FileManager.default.fileExists(atPath: respelled.path)
+            for destination in [source, link] + (isSameName ? [respelled] : []) {
                 do {
                     try SafeOutput.export(Data("Picture".utf8), from: source, to: destination)
                     Issue.record("Export overwrote the open game")
@@ -128,6 +131,16 @@ struct SaveRegression {
         let end = Int(original.readUInt32LE(at: 12))
         unterminated.replaceSubrange(start..<end, with: repeatElement(65, count: end - start))
         #expect(throws: PBPError.self) { try ParamSFO(data: unterminated) }
+    }
+
+    @Test static func readsATitleTableWithoutItsLastPadding() throws {
+        let whole = DiscRegression.title("Title")
+        let end = Int(whole.readUInt32LE(at: 12)) + "Title\0".utf8.count
+        let table = try ParamSFO(data: whole.prefix(end))
+        #expect(table.string(forKey: "TITLE") == "Title")
+        #expect(table.serialize() == whole)
+        // The title itself has to be there in full.
+        #expect(throws: PBPError.self) { try ParamSFO(data: whole.prefix(end - 1)) }
     }
 
     @Test static func saveAsCreatesANewDiscAndAllowsFurtherEdits() throws {

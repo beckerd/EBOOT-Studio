@@ -434,13 +434,14 @@ struct ParamSFO: Equatable {
             keyBytes += key.utf8.count + 1
 
             // Saving a renamed game restores the padding for every entry.
-            // Never allocate more space than the data table can hold.
+            // Never allocate more space than the data table can hold, apart
+            // from a little padding that can be missing at its end.
             let dataAbsolute = dataTableStart + dataOffset
-            guard dataLen <= dataMaxLen, dataMaxLen <= remaining,
-                  dataAbsolute + dataMaxLen <= data.count else {
+            let space = min(dataMaxLen, data.count - dataAbsolute)
+            guard dataLen <= space, space <= remaining, dataMaxLen - space < 1024 else {
                 throw PBPError.invalidHeader("PARAM.SFO data offset out of bounds.")
             }
-            remaining -= dataMaxLen
+            remaining -= space
             let start = data.startIndex.advanced(by: dataAbsolute)
             let end = data.startIndex.advanced(by: dataAbsolute + dataLen)
             let entryData = data.subdata(in: start..<end)

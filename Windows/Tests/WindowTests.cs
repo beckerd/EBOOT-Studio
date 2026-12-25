@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
@@ -149,6 +150,9 @@ public sealed class WindowTests : IDisposable
         answers.Files = [scratch.Write("EBOOT.PBP", Fixtures.PBP("Game"))];
         Press(window, PhysicalKey.O, RawInputModifiers.Control);
         await ScreenTests.SettleAsync(() => studio.Editor is not null && studio.Card is null);
+        // Not asked again while there's a game open.
+        Press(window, PhysicalKey.O, RawInputModifiers.Control);
+        await ScreenTests.SettleAsync();
         answers.Destination = scratch["Copy.PBP"];
         Press(window, PhysicalKey.S, RawInputModifiers.Control);
         await ScreenTests.SettleAsync(() => studio.Card is SavedCard);
@@ -288,6 +292,36 @@ public sealed class WindowTests : IDisposable
         Press(window, PhysicalKey.Enter);
         Assert.Equal([trim.Clip], choices);
         Assert.False(window.IsVisible);
+        trim.Dispose();
+    }
+
+    // Windows doesn't share a file that FFmpeg has open. Elsewhere its command line gives it away.
+    private static bool IsBeingRead(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            try { using var file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (IOException) { return true; }
+            return false;
+        }
+        using var search = Process.Start(new ProcessStartInfo("pgrep", ["-f", path]) { RedirectStandardOutput = true })!;
+        search.WaitForExit();
+        return search.ExitCode == 0;
+    }
+
+    [AvaloniaFact]
+    public async Task LeavesNothingPlayingAfterQuickPresses()
+    {
+        var (window, trim) = await TrimAsync("testsrc2=", new(0, 4), 4);
+        // Play, pause and play again, before there's anything to see.
+        for (var press = 0; press < 3; press++) Press(window, PhysicalKey.Space);
+        Assert.True(trim.IsPlaying);
+        await ScreenTests.SettleAsync(() => trim.Position > 0.5);
+        Press(window, PhysicalKey.Space);
+        Assert.False(trim.IsPlaying);
+        // Anything still playing would hold on to the file.
+        await ScreenTests.SettleAsync(() => !IsBeingRead(scratch["movie.mp4"]));
+        window.Close();
         trim.Dispose();
     }
 

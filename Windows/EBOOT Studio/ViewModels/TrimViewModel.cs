@@ -21,6 +21,9 @@ internal sealed partial class TrimViewModel : ObservableObject, IDisposable
     private ClipPlayback? playback;
     private double? wanted;
     private bool isReading;
+    // How often playing was stopped. A start that took a while can tell from it
+    // that it's no longer wanted.
+    private int pauses;
 
     public TrimViewModel(ClipEdit clip, bool isSoundOnly)
     {
@@ -153,11 +156,13 @@ internal sealed partial class TrimViewModel : ObservableObject, IDisposable
         }
         if (Position >= Clip.End - 0.001) Position = Clip.Start;
         (IsPlaying, Error) = (true, null);
+        var before = pauses;
         try
         {
             var started = await ClipPlayback.StartAsync(source, Math.Max(Clip.Start, Position), Clip.End, PreviewSize);
-            // It may have been paused again while the first pictures were read.
-            if (!IsPlaying || closing.IsCancellationRequested)
+            // It may have been paused while the first pictures were read, and
+            // even started again.
+            if (pauses != before)
             {
                 started.Dispose();
                 return;
@@ -167,6 +172,7 @@ internal sealed partial class TrimViewModel : ObservableObject, IDisposable
         }
         catch (Exception error) when (error is FFmpegException or StudioException)
         {
+            if (pauses != before) return;
             Pause();
             Error = "This clip couldn’t be played here. You can still use it.";
         }
@@ -184,6 +190,7 @@ internal sealed partial class TrimViewModel : ObservableObject, IDisposable
 
     public void Pause()
     {
+        pauses++;
         IsPlaying = false;
         timer.Stop();
         playback?.Dispose();

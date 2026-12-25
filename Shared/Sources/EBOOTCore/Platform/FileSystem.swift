@@ -19,6 +19,16 @@ nonisolated enum FileSystem {
         let nanoseconds: Int64
     }
 
+    // Windows keeps upper and lower case in a name but doesn't tell them apart.
+    // Macs can too, but they also number their files, which settles it.
+    static func isSamePath(_ first: String, _ second: String) -> Bool {
+        #if os(Windows)
+        return first.lowercased() == second.lowercased()
+        #else
+        return first == second
+        #endif
+    }
+
     static func makeDraftFolder(for target: URL, replacing: Bool) throws -> URL {
         let manager = FileManager.default
         let parent = target.deletingLastPathComponent()

@@ -69,8 +69,8 @@ nonisolated enum SafeOutput {
     private static let commitLock = NSLock()
 
     static func isSameFile(_ first: URL, _ second: URL) -> Bool {
-        if first.resolvingSymlinksInPath().standardizedFileURL.path ==
-            second.resolvingSymlinksInPath().standardizedFileURL.path { return true }
+        if FileSystem.isSamePath(first.resolvingSymlinksInPath().standardizedFileURL.path,
+                                 second.resolvingSymlinksInPath().standardizedFileURL.path) { return true }
         guard let a = try? FileRevision(at: first), let b = try? FileRevision(at: second) else { return false }
         return a.identifiesSameFile(as: b)
     }
