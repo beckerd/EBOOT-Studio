@@ -144,9 +144,10 @@ struct EditorRegression {
     @Test(arguments: [105, 132])
     static func musicPreview(kbps: Int) async throws {
         let count = 16_384
+        let radiansPerSample = 2 * Double.pi * 440 / 44_100
         var input: [Int16] = []
         for i in 0..<count {
-            input.append(Int16(12_000 * sin(Double(i) * 2 * .pi * 440 / 44100)))
+            input.append(Int16(12_000 * sin(Double(i) * radiansPerSample)))
             input.append(0)
         }
         let sound = try AT3Encoder.file(fromStereo44k: input, kbps: kbps)

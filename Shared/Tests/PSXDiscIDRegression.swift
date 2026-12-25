@@ -1,7 +1,9 @@
 #if canImport(EBOOTCore)
 @testable import EBOOTCore
 #endif
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 import Testing
 

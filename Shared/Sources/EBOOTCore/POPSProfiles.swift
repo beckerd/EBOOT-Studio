@@ -3,7 +3,9 @@
 //  EBOOT Studio
 //
 
+#if !EBOOT_PORTABLE
 import CryptoKit
+#endif
 import Foundation
 
 // The build script indexes pop-fe's PSP settings by the SHA-256 of the

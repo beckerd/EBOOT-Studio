@@ -22,7 +22,7 @@ nonisolated enum PMFError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .unexpectedStream:
-            return "The video couldn't be converted: this Mac's encoder produced a stream the PSP's format can't hold."
+            return "The video couldn't be converted: the encoder produced a stream the PSP's format can't hold."
         case .noPictures:
             return "The video has no pictures to make an icon from."
         }
@@ -298,6 +298,20 @@ nonisolated enum PMFWriter {
 
     private static func bigEndian32(_ value: Int) -> Data {
         Data([UInt8(value >> 24 & 0xFF), UInt8(value >> 16 & 0xFF), UInt8(value >> 8 & 0xFF), UInt8(value & 0xFF)])
+    }
+}
+
+nonisolated extension PMFWriter {
+    // The PMF for a whole H.264 stream, as encoders such as x264 write one:
+    // the settings, then each picture as a single slice.
+    static func file(fromStream stream: Data) throws -> Data {
+        let units = NAL.units(in: stream)
+        func first(_ type: UInt8) -> Data? { units.first { $0[$0.startIndex] & 0x1F == type } }
+        guard let sequence = first(7), let settings = first(8) else { throw PMFError.unexpectedStream }
+        var video = try IconVideoStream(sequence: sequence, picture: settings)
+        let slices = units.filter { [1, 5].contains($0[$0.startIndex] & 0x1F) }
+        guard !slices.isEmpty else { throw PMFError.noPictures }
+        return try file(try slices.map { try video.picture([$0]) })
     }
 }
 
@@ -583,6 +597,22 @@ nonisolated struct IconVideoStream {
 // An H.264 unit's contents are escaped so that they never look like a start
 // code: a 3 is slipped in after two zero bytes wherever a small value follows.
 nonisolated enum NAL {
+    // The units of a stream that separates them with start codes, which are
+    // 00 00 01 or 00 00 00 01.
+    static func units(in stream: Data) -> [Data] {
+        var units: [Data] = []
+        let marker = Data([0, 0, 1])
+        var start = stream.range(of: marker)?.upperBound
+        while let index = start, index < stream.endIndex {
+            let next = stream.range(of: marker, in: index..<stream.endIndex)
+            var end = next?.lowerBound ?? stream.endIndex
+            while end > index, stream[end - 1] == 0 { end -= 1 }
+            if end > index { units.append(stream[index..<end]) }
+            start = next?.upperBound
+        }
+        return units
+    }
+
     // The unit's contents after its one-byte header, with the escapes removed.
     static func payload(_ unit: Data) -> [UInt8] {
         var bytes: [UInt8] = []

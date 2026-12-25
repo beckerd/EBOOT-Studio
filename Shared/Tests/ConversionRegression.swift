@@ -9,6 +9,23 @@ import Foundation
 import Testing
 
 struct ConversionRegression {
+    @Test static func incompleteInstallationReportsTheMissingTemplate() throws {
+        #expect(throws: PopstationBlobs.InvalidResource.self) {
+            try PopstationBlobs { _, _ in nil }
+        }
+        let short = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: short) }
+        try Data(count: 4).write(to: short)
+        do {
+            _ = try PopstationBlobs { name, type in
+                name == "_pstitledata" ? short : EngineResources.url(name, type)
+            }
+            Issue.record("Accepted a truncated conversion template")
+        } catch let error as PopstationBlobs.InvalidResource {
+            #expect(error.name == "_pstitledata")
+        }
+    }
+
     @Test static func conversionCancellationAndSubchannels() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -154,7 +171,7 @@ struct ConversionRegression {
             pq.append(Data(count: 6))
         }
         try pq.write(to: sub)
-        let toc = PopstationBlobs.basicTOC
+        let toc = try PopstationBlobs().basicTOC
         #expect(try SubchannelReader.table(from: sub, imageBytes: 2352 * 8, toc: toc, disc: 1,
                                            isCancelled: { false }).isEmpty)
         pq[16 + 8] = 0x60

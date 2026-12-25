@@ -11,6 +11,8 @@ build/
 .build/
 .swiftpm/
 *.app
+bin/
+obj/
 
 # Local-only icon generator
 scripts/make-icon.swift

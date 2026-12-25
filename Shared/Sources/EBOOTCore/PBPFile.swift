@@ -166,9 +166,12 @@ nonisolated enum PNGInspector {
     }
 
     static func dimensions(_ data: Data) -> (width: Int, height: Int)? {
-        guard data.count >= 24, isPNG(data) else { return nil }
+        guard data.count >= 33, isPNG(data), data.readUInt32BE(at: 8) == 13,
+              data.readUInt32BE(at: 12) == 0x49484452 else { return nil } // IHDR
         let width = data.readUInt32BE(at: 16)
         let height = data.readUInt32BE(at: 20)
+        // Both editors can replace damaged artwork using the slot's default size.
+        guard (1...4096).contains(width), (1...4096).contains(height) else { return nil }
         return (Int(width), Int(height))
     }
 }
@@ -404,36 +407,40 @@ struct ParamSFO: Equatable {
         let dataTableStart = Int(data.readUInt32LE(at: 12))
         let count = Int(data.readUInt32LE(at: 16))
 
+        // Check the entire index before using its count to reserve memory.
+        guard ParamSFO.headerSize + count * ParamSFO.indexEntrySize <= keyTableStart,
+              keyTableStart <= dataTableStart, dataTableStart <= data.count else {
+            throw PBPError.invalidHeader("PARAM.SFO has invalid table offsets.")
+        }
+        let keys = data.dropFirst(keyTableStart).prefix(dataTableStart - keyTableStart)
+        var keyBytes = 0
+        var remaining = data.count - dataTableStart
         var parsed: [Entry] = []
         parsed.reserveCapacity(count)
 
         for i in 0..<count {
             let indexOffset = ParamSFO.headerSize + i * ParamSFO.indexEntrySize
-            guard indexOffset + ParamSFO.indexEntrySize <= data.count else {
-                throw PBPError.invalidHeader("PARAM.SFO index table is truncated.")
-            }
             let keyOffset = Int(data.readUInt16LE(at: indexOffset))
             let format = data.readUInt16LE(at: indexOffset + 2)
             let dataLen = Int(data.readUInt32LE(at: indexOffset + 4))
             let dataMaxLen = Int(data.readUInt32LE(at: indexOffset + 8))
             let dataOffset = Int(data.readUInt32LE(at: indexOffset + 12))
 
-            let keyAbsolute = keyTableStart + keyOffset
-            guard keyAbsolute < data.count else {
-                throw PBPError.invalidHeader("PARAM.SFO key offset out of bounds.")
+            let name = keys.dropFirst(keyOffset)
+            guard keyBytes <= UInt16.max, let keyEnd = name.firstIndex(of: 0), keyEnd > name.startIndex,
+                  let key = String(bytes: name[..<keyEnd], encoding: .utf8) else {
+                throw PBPError.invalidHeader("PARAM.SFO contains an invalid key.")
             }
-            var keyBytes: [UInt8] = []
-            var idx = data.startIndex.advanced(by: keyAbsolute)
-            while idx < data.endIndex, data[idx] != 0 {
-                keyBytes.append(data[idx])
-                idx = data.index(after: idx)
-            }
-            let key = String(bytes: keyBytes, encoding: .utf8) ?? ""
+            keyBytes += key.utf8.count + 1
 
+            // Saving a renamed game restores the padding for every entry.
+            // Never allocate more space than the data table can hold.
             let dataAbsolute = dataTableStart + dataOffset
-            guard dataAbsolute + dataLen <= data.count else {
+            guard dataLen <= dataMaxLen, dataMaxLen <= remaining,
+                  dataAbsolute + dataMaxLen <= data.count else {
                 throw PBPError.invalidHeader("PARAM.SFO data offset out of bounds.")
             }
+            remaining -= dataMaxLen
             let start = data.startIndex.advanced(by: dataAbsolute)
             let end = data.startIndex.advanced(by: dataAbsolute + dataLen)
             let entryData = data.subdata(in: start..<end)

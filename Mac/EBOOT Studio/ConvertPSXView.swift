@@ -533,24 +533,13 @@ struct ConvertPSXView: View {
                         u.stopAccessingSecurityScopedResource()
                     }
                 }
-                if attachments.contains(where: { SafeOutput.isSameFile($0, outURL) }) {
-                    throw PSXConversionError.overwritesInput
-                }
                 let entries = try rows.map { row in
                     if token.isCancelled { throw CancellationError() }
-                    var toc: Data?
-                    var cue: CueSheet?
-                    if let url = row.tocURL {
-                        if url.pathExtension.lowercased() == "ccd" {
-                            toc = try CCDParser.parseTOC(url: url)
-                        } else {
-                            cue = try CueParser.parse(url: url)
-                        }
-                    }
-                    return PSXConversionOptions.Disc(imageURLs: row.imageURLs,
-                                                     discID: row.discID.trimmingCharacters(in: .whitespacesAndNewlines),
-                                                     toc: toc, subURL: row.subURL, configURL: row.configURL,
-                                                     cue: cue, useRawAudio: row.useRawAudio)
+                    var disc = PSXConversionOptions.Disc(
+                        imageURLs: row.imageURLs, discID: row.discID.trimmingCharacters(in: .whitespacesAndNewlines),
+                        subURL: row.subURL, configURL: row.configURL, useRawAudio: row.useRawAudio)
+                    if let url = row.tocURL { try disc.readSheet(at: url) }
+                    return disc
                 }
                 let options = PSXConversionOptions(discs: entries, outputURL: outURL, gameTitle: gameTitle,
                                                    icon0PNG: nil, pic0PNG: nil, pic1PNG: nil, bootLogoPNG: bootLogoPNG,

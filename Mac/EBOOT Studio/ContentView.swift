@@ -440,9 +440,7 @@ struct ContentView: View {
             let didStart = url.startAccessingSecurityScopedResource()
             defer { if didStart { url.stopAccessingSecurityScopedResource() } }
             do {
-                let revision = try FileRevision(at: url)
-                let file = try PSPISOFile(url: url)
-                guard try FileRevision(at: url) == revision else { throw SafeOutput.WriteError.changed }
+                let (file, revision) = try GameFile.openDisc(at: url)
                 show(.iso(file), from: url, revision: revision)
                 return
             } catch PSPISOError.notAnISO, PSPISOError.notAPSPGame {
@@ -516,20 +514,16 @@ struct ContentView: View {
 
             let result: Result<(PBPFile, FileRevision), Error>
             do {
-                let revision = try FileRevision(at: url)
-                let data = try readInChunks(url: url, total: Int(revision.size), cancel: token) { p in
+                result = .success(try GameFile.openPBP(at: url, cancel: token) { p in
                     DispatchQueue.main.async {
                         if !token.isCancelled { loadProgress = p }
                     }
+                })
+            } catch is CancellationError {
+                DispatchQueue.main.async {
+                    if loadTaskToken === token { isLoading = false }
                 }
-                if token.isCancelled {
-                    DispatchQueue.main.async {
-                        if loadTaskToken === token { isLoading = false }
-                    }
-                    return
-                }
-                guard try FileRevision(at: url) == revision else { throw SafeOutput.WriteError.changed }
-                result = .success((try PBPFile(data: data), revision))
+                return
             } catch {
                 result = .failure(error)
             }
@@ -552,30 +546,6 @@ struct ContentView: View {
         loadTaskToken?.isCancelled = true
         loadTaskToken = nil
         isLoading = false
-    }
-
-    // Reads a file in 4 MB chunks, checking the cancel token between chunks
-    // so a slow read can be aborted without corruption.
-    private func readInChunks(url: URL, total: Int, cancel: CancelToken, progress: @escaping (Double) -> Void) throws -> Data {
-        guard total > 0 else {
-            throw NSError(domain: "EBOOTStudio", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "File is empty."])
-        }
-        let fh = try FileHandle(forReadingFrom: url)
-        defer { try? fh.close() }
-
-        var data = Data()
-        data.reserveCapacity(total)
-        while data.count < total {
-            if cancel.isCancelled { throw CancellationError() }
-            let want = min(4 * 1024 * 1024, total - data.count)
-            guard let chunk = try fh.read(upToCount: want), !chunk.isEmpty else {
-                throw SafeOutput.WriteError.incomplete
-            }
-            data.append(chunk)
-            progress(Double(data.count) / Double(total))
-        }
-        return data
     }
 
     // MARK: - Saving
@@ -652,7 +622,7 @@ struct ContentView: View {
     // MARK: - Artwork
 
     private func exportSection(_ slot: ArtworkSlot) {
-        guard let data = game?.sections[slot.section], !data.isEmpty else { return }
+        guard let sourceURL, let data = game?.sections[slot.section], !data.isEmpty else { return }
         let panel = NSSavePanel()
         panel.nameFieldStringValue = slot.section
         // Only for images: given a type the system doesn't know, the panel
@@ -660,10 +630,7 @@ struct ContentView: View {
         if slot.kind == .image { panel.allowedContentTypes = [.png] }
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try SafeOutput.write(to: url) { draft in
-                    try SafeOutput.requireSpace(bytes: UInt64(data.count), at: draft)
-                    try data.write(to: draft)
-                }
+                try SafeOutput.export(data, from: sourceURL, to: url)
             } catch {
                 errorMessage = "Could not save \(slot.section): \(error.localizedDescription)"
             }
@@ -701,7 +668,7 @@ struct ContentView: View {
                 let size = PNGInspector.dimensions(current) ?? slot.imageSize
                 let png = try ArtworkImage.png(from: url, width: size.width, height: size.height)
                 place(png, in: slot)
-            } else if isReadyMade(url, for: slot) {
+            } else if GameFile.isReadyMade(url, for: slot.section) {
                 place(try Data(contentsOf: url), in: slot)
             } else {
                 trimRequest = TrimRequest(clip: try ClipEdit(url: url), slot: slot, isEditing: false)
@@ -715,7 +682,7 @@ struct ContentView: View {
     private func place(_ data: Data, in slot: ArtworkSlot, clip: ClipEdit? = nil) -> Bool {
         guard var updated = game else { return false }
         do {
-            try check(data, for: slot, replacing: updated.sections[slot.section] ?? Data())
+            try GameFile.check(data, for: slot.section, replacing: updated.sections[slot.section] ?? Data())
         } catch {
             errorMessage = error.localizedDescription
             return false
@@ -728,19 +695,6 @@ struct ContentView: View {
         game = updated
         hasArtworkChanges = true
         return true
-    }
-
-    // Whether the file is already in the format `slot` holds, going by how
-    // it begins, so that a long video doesn't have to be read to find out.
-    private func isReadyMade(_ url: URL, for slot: ArtworkSlot) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let start = try? handle.read(upToCount: 64 * 1024) else { return false }
-        switch slot.kind {
-        case .image: return true
-        case .video: return start.starts(with: PMFInspector.signature)
-        case .sound: return AT3Inspector.info(start) != nil
-        }
     }
 
     // Always convert from the original media so edits don't compound quality loss.
@@ -813,32 +767,6 @@ struct ContentView: View {
         convertTaskToken?.isCancelled = true
         convertTaskToken = nil
         isConverting = false
-    }
-
-    // Makes sure `data` is the kind of file `slot` holds: a PNG the size of
-    // the image it replaces, a 144 × 80 PMF video, or ATRAC3 audio.
-    private func check(_ data: Data, for slot: ArtworkSlot, replacing current: Data) throws {
-        switch slot.kind {
-        case .image:
-            guard PNGInspector.isPNG(data) else { throw PBPError.notAPNG }
-            if let currentSize = PNGInspector.dimensions(current),
-               let newSize = PNGInspector.dimensions(data),
-               currentSize != newSize {
-                throw PBPError.dimensionMismatch(
-                    expectedWidth: currentSize.width,
-                    expectedHeight: currentSize.height,
-                    gotWidth: newSize.width,
-                    gotHeight: newSize.height
-                )
-            }
-        case .video:
-            guard PMFInspector.isComplete(data), let size = PMFInspector.dimensions(data) else { throw PBPError.notAPMF }
-            guard size.width == 144, size.height == 80 else {
-                throw PBPError.wrongVideoSize(width: size.width, height: size.height)
-            }
-        case .sound:
-            guard AT3Inspector.isComplete(data) else { throw PBPError.notAnAT3 }
-        }
     }
 }
 
@@ -1013,7 +941,7 @@ private struct ArtworkRow: View {
         ZStack {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.primary.opacity(0.05))
-            if slot.kind == .image, let image = NSImage(data: data) {
+            if slot.kind == .image, PNGInspector.dimensions(data) != nil, let image = NSImage(data: data) {
                 Image(nsImage: image)
                     .resizable()
                     .interpolation(.high)

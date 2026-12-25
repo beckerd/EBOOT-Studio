@@ -6,7 +6,9 @@
 //
 
 import Foundation
+#if !EBOOT_PORTABLE
 import Compression
+#endif
 
 // A CSO is an ISO cut into blocks that are deflated one by one, behind a table
 // of where each block starts. The blocks sit back to back, so one that changes

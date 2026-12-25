@@ -1,0 +1,66 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:EBOOTStudio.Views"
+             xmlns:vm="using:EBOOTStudio.ViewModels"
+             x:Class="EBOOTStudio.Views.CardHost"
+             x:ClassModifier="internal"
+             Name="Host" IsVisible="False" KeyboardNavigation.TabNavigation="Cycle">
+  <UserControl.Styles>
+    <!-- Most waits are over before anyone would want to read about them. -->
+    <Style Selector="Panel#Scrim">
+      <Style.Animations>
+        <Animation Duration="0:0:0.12" Delay="0:0:0.12" FillMode="Both">
+          <KeyFrame Cue="0%"><Setter Property="Opacity" Value="0" /></KeyFrame>
+          <KeyFrame Cue="100%"><Setter Property="Opacity" Value="1" /></KeyFrame>
+        </Animation>
+      </Style.Animations>
+    </Style>
+  </UserControl.Styles>
+
+  <Panel Name="Scrim" Background="#59000000">
+    <Border Name="Frame" Focusable="True" FocusAdorner="{x:Null}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="24"
+            Padding="28" CornerRadius="16" Background="{DynamicResource CanvasBrush}" BoxShadow="0 12 32 0 #40000000">
+      <ContentControl Content="{Binding #Host.Card}">
+        <ContentControl.DataTemplates>
+          <DataTemplate DataType="vm:ProgressCard">
+            <StackPanel Width="300" Spacing="14">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Classes="Detail Digits" Text="{Binding Percent}" VerticalAlignment="Center" />
+                <TextBlock Classes="Name" Text="{Binding Title}" />
+              </DockPanel>
+              <ProgressBar Maximum="1" Value="{Binding Progress, Mode=OneWay, FallbackValue=0, TargetNullValue=0}" IsIndeterminate="{Binding IsVague}" />
+              <Button Content="Cancel" HorizontalAlignment="Center" Command="{Binding CancelCommand}" IsCancel="True" />
+            </StackPanel>
+          </DataTemplate>
+
+          <DataTemplate DataType="vm:SavedCard">
+            <StackPanel MinWidth="300" MaxWidth="340" Spacing="14">
+              <v:Symbol Kind="CheckLarge" Width="60" Height="60" Foreground="{DynamicResource AccentBrush}" />
+              <TextBlock Classes="Heading" Text="Saved" HorizontalAlignment="Center" />
+              <StackPanel Spacing="2">
+                <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" />
+                <TextBlock Classes="Detail Small" Text="{Binding Folder}" MaxLines="2" TextTrimming="CharacterEllipsis" TextAlignment="Center" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Center" Margin="0,6,0,0">
+                <Button Classes="Large" Content="{Binding Secondary}" Command="{Binding ChooseSecondaryCommand}" />
+                <Button Classes="Large accent" Content="{Binding Primary}" Command="{Binding ChoosePrimaryCommand}" IsDefault="True" />
+              </StackPanel>
+            </StackPanel>
+          </DataTemplate>
+
+          <DataTemplate DataType="vm:MessageCard">
+            <StackPanel Width="340" Spacing="10">
+              <TextBlock Classes="Name" FontSize="16" Text="{Binding Title}" TextWrapping="Wrap" />
+              <SelectableTextBlock FontSize="13" LineHeight="18" Text="{Binding Message}" TextWrapping="Wrap" Foreground="{DynamicResource SecondaryBrush}" />
+              <StackPanel Orientation="Horizontal" Spacing="10" HorizontalAlignment="Right" Margin="0,12,0,0">
+                <Button Classes="Large" Classes.Risky="{Binding IsRisky}" Content="{Binding Secondary}" Command="{Binding ChooseSecondaryCommand}"
+                        IsVisible="{Binding Secondary, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <Button Classes="Large accent" Content="{Binding Primary}" Command="{Binding ChoosePrimaryCommand}" IsDefault="True" />
+              </StackPanel>
+            </StackPanel>
+          </DataTemplate>
+        </ContentControl.DataTemplates>
+      </ContentControl>
+    </Border>
+  </Panel>
+</UserControl>

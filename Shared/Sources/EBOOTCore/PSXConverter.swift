@@ -9,8 +9,10 @@
 //
 
 import Foundation
+#if !EBOOT_PORTABLE
 import Compression
 import CryptoKit
+#endif
 
 struct PSXConversionOptions {
     struct Disc {
@@ -20,10 +22,21 @@ struct PSXConversionOptions {
         // Optional pre-built TOC (e.g. from a .ccd). If nil, a fake single-track
         // TOC is generated from the image size.
         var toc: Data? = nil
+        var sheetURL: URL? = nil
         var subURL: URL? = nil
         var configURL: URL? = nil
         var cue: CueSheet? = nil
         var useRawAudio = false
+
+        // The .cue or .ccd that says how the disc's files fit together.
+        mutating func readSheet(at url: URL) throws {
+            sheetURL = url
+            if url.pathExtension.lowercased() == "ccd" {
+                toc = try CCDParser.parseTOC(url: url)
+            } else {
+                cue = try CueParser.parse(url: url)
+            }
+        }
     }
 
     var discs: [Disc]          // 1..5 discs; first disc's ID is the game ID
@@ -44,8 +57,6 @@ enum PSXConverter {
     static let psisoAlign = 0x8000
     static let psarLeadInReserved = 0x100000
     private static let audioFrameSize = 2 * AT3Encoder.cdAudioUnitSize
-    private static let bootBytes = PopstationBlobs.startDatHeader.count + PopstationBlobs.logoBuffer.count
-        + PopstationBlobs.startDatFooter.count
 
     // Progress: 0.0 ... 1.0
     static func convert(
@@ -59,7 +70,7 @@ enum PSXConverter {
 
         if isCancelled() { throw CancellationError() }
         for disc in options.discs {
-            let sources = disc.imageURLs + [disc.subURL, disc.configURL].compactMap { $0 }
+            let sources = disc.imageURLs + [disc.sheetURL, disc.subURL, disc.configURL].compactMap { $0 }
             if sources.contains(where: { SafeOutput.isSameFile($0, options.outputURL) }) {
                 throw PSXConversionError.overwritesInput
             }
@@ -101,7 +112,8 @@ enum PSXConverter {
         // Each disc has a fixed 1 MiB header, at least one compressed block,
         // and 16-byte trailing alignment. All subsequent discs start at 32 KiB.
         let count = effectiveDiscs.count
-        let minimumPSAR = count * (psisoAlign + psarLeadInReserved) + 16 + bootBytes
+        let templates = try PopstationBlobs()
+        let minimumPSAR = count * (psisoAlign + psarLeadInReserved) + 16 + templates.bootBytes
         try SafeOutput.requireSpace(bytes: UInt64(psarAlign + minimumPSAR), at: draft)
 
         // 0) Any .ecm inputs need to be decompressed to a temp file first.
@@ -204,8 +216,8 @@ enum PSXConverter {
         // snd0 empty
 
         // 5) DATA.PSP body. Extend with zero fill to the reserved size.
-        try out.write(contentsOf: PopstationBlobs.dataPSPBody)
-        let bodyLen = UInt32(PopstationBlobs.dataPSPBody.count)
+        try out.write(contentsOf: templates.dataPSPBody)
+        let bodyLen = UInt32(templates.dataPSPBody.count)
         let pspEnd = offsets[6] + reservedDataPSP
         if bodyLen < reservedDataPSP {
             try out.write(contentsOf: Data(count: Int(reservedDataPSP - bodyLen)))
@@ -217,7 +229,7 @@ enum PSXConverter {
 
         // 6) PSTITLE placeholder at PSAR start. Re-written at the end with the
         // final STARTDAT offset and game metadata.
-        var psTitle = Data(PopstationBlobs.psTitleData)
+        var psTitle = templates.psTitleData
         try out.write(contentsOf: psTitle)
 
         // Compression phase spans from (after ECM) to 95% of the bar.
@@ -239,6 +251,7 @@ enum PSXConverter {
             let label = discCount == 1 ? "Compressing disc image" : "Compressing disc \(discIndex + 1) of \(discCount)"
             try encodePSISO(
                 disc: disc,
+                templates: templates,
                 profile: profiles[discIndex],
                 title: options.gameTitle,
                 out: out,
@@ -260,7 +273,7 @@ enum PSXConverter {
         try alignFile(out, to: 16)
         if isCancelled() { throw CancellationError() }
         let startDatOffset = try out.offset()
-        guard startDatOffset + UInt64(bootBytes) <= UInt32.max else { throw PSXConversionError.outputTooLarge }
+        guard startDatOffset + UInt64(templates.bootBytes) <= UInt32.max else { throw PSXConversionError.outputTooLarge }
 
         // Patch PSTITLE with final values.
         psTitle.replaceSubrange(0..<16, with: "PSTITLEIMG000000".data(using: .ascii)!)
@@ -284,17 +297,17 @@ enum PSXConverter {
         try out.seek(toOffset: startDatOffset)
         // A custom boot screen is zero-padded into the stock logo slot so the
         // STARTDAT layout (and every offset derived from it) stays unchanged.
-        var logo = PopstationBlobs.logoBuffer
+        var logo = templates.logoBuffer
         if let png = options.bootLogoPNG {
             guard png.count <= logo.count else { throw PSXConversionError.bootScreenTooLarge }
             logo = png + Data(count: logo.count - png.count)
         }
         // STARTDAT header: patch offset 20 with logo length.
-        var startDat = Data(PopstationBlobs.startDatHeader)
+        var startDat = templates.startDatHeader
         writeUInt32LE(&startDat, at: 20, UInt32(logo.count))
         try out.write(contentsOf: startDat)
         try out.write(contentsOf: logo)
-        try out.write(contentsOf: PopstationBlobs.startDatFooter)
+        try out.write(contentsOf: templates.startDatFooter)
         guard try out.offset() <= UInt32.max else { throw PSXConversionError.outputTooLarge }
         progress(0.98, "Finishing…")
     }
@@ -303,6 +316,7 @@ enum PSXConverter {
 
     private static func encodePSISO(
         disc: PSXConversionOptions.Disc,
+        templates: PopstationBlobs,
         profile: Data?,
         title: String,
         out: FileHandle,
@@ -335,7 +349,7 @@ enum PSXConverter {
         let audioTracks = encodeAudio ? layout?.audio ?? [] : []
         let audioLayouts = try audioTracks.map { try AT3Encoder.Layout(pairs: $0.bytes.count / 4, loops: false) }
         let frameCount = audioLayouts.reduce(0) { $0 + $1.frameCount }
-        let reserved = UInt64(remainingDiscs * (psarLeadInReserved + 16) + bootBytes + frameCount * audioFrameSize)
+        let reserved = UInt64(remainingDiscs * (psarLeadInReserved + 16) + templates.bootBytes + frameCount * audioFrameSize)
         let minimum = UInt64(psarLeadInReserved + 16) + reserved
         guard psisoOffset + minimum <= UInt32.max else { throw PSXConversionError.outputTooLarge }
         try SafeOutput.requireSpace(bytes: minimum, at: draft)
@@ -370,7 +384,7 @@ enum PSXConverter {
         // Block #3: TOC. Use a provided TOC (from CCD/etc) if available,
         // otherwise fall back to a fake single-track TOC.
         var block3 = Data(count: 1024)
-        let toc = layout?.toc ?? disc.toc ?? basicTOC(isoSize: fileSize.isMultiple(of: 2352) ? fileSize : isoSize)
+        let toc = layout?.toc ?? disc.toc ?? basicTOC(templates.basicTOC, isoSize: fileSize.isMultiple(of: 2352) ? fileSize : isoSize)
         guard toc.count <= block3.count - 4 else { throw PSXConversionError.tocTooLarge }
         block3.replaceSubrange(0..<toc.count, with: toc)
         writeUInt32LE(&block3, at: 0x3fc, UInt32(psarLeadInReserved))
@@ -568,8 +582,8 @@ enum PSXConverter {
 
     // MARK: - Helpers
 
-    private static func basicTOC(isoSize: UInt64) -> Data {
-        var toc = Data(PopstationBlobs.basicTOC)
+    private static func basicTOC(_ template: Data, isoSize: UInt64) -> Data {
+        var toc = template
         // Size of image plus 2 seconds pre-gap.
         let sectors = (isoSize + 352800) / 2352
         let frames = Int(sectors % 75)

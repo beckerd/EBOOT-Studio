@@ -6,6 +6,38 @@
 import Foundation
 
 extension GameFile {
+    // Reads a PBP in pieces, so that opening one from a slow memory card can
+    // show how far it is and be cancelled.
+    static func openPBP(at url: URL, cancel: CancelToken,
+                        progress: (Double) -> Void) throws -> (PBPFile, FileRevision) {
+        let revision = try FileRevision(at: url)
+        let total = Int(revision.size)
+        guard total > 0 else { throw PBPError.invalidHeader("File is empty.") }
+        let input = try FileHandle(forReadingFrom: url)
+        defer { try? input.close() }
+        var data = Data()
+        data.reserveCapacity(total)
+        while data.count < total {
+            if cancel.isCancelled { throw CancellationError() }
+            guard let chunk = try input.read(upToCount: min(chunkSize, total - data.count)), !chunk.isEmpty else {
+                throw SafeOutput.WriteError.incomplete
+            }
+            data.append(chunk)
+            progress(Double(data.count) / Double(total))
+        }
+        if cancel.isCancelled { throw CancellationError() }
+        guard try FileRevision(at: url) == revision else { throw SafeOutput.WriteError.changed }
+        return (try PBPFile(data: data), revision)
+    }
+
+    // Reads the few files of a PSP disc image that the editor works with.
+    static func openDisc(at url: URL) throws -> (PSPISOFile, FileRevision) {
+        let revision = try FileRevision(at: url)
+        let file = try PSPISOFile(url: url)
+        guard try FileRevision(at: url) == revision else { throw SafeOutput.WriteError.changed }
+        return (file, revision)
+    }
+
     // Keep the editor's baseline at the last successful save. Failed saves
     // leave the edits and the opening revision available for a retry.
     mutating func markSaved() {
@@ -84,8 +116,9 @@ extension GameFile {
 
     // APFS clones share the original's unchanged blocks. Other volumes need
     // a streamed copy, which must reach the expected size before patching.
-    private static func copyISO(from source: URL, to draft: URL, size: off_t, patchSpace: UInt64,
+    private static func copyISO(from source: URL, to draft: URL, size: Int64, patchSpace: UInt64,
                                 cancel: CancelToken, progress: (Double) -> Void) throws {
+        #if canImport(Darwin)
         let original = source.resolvingSymlinksInPath()
         if clonefile(original.path, draft.path, 0) == 0 {
             try SafeOutput.requireSpace(bytes: patchSpace, at: draft)
@@ -99,13 +132,14 @@ extension GameFile {
             progress(1)
             return
         }
+        #endif
 
         try SafeOutput.requireSpace(bytes: UInt64(size) + patchSpace, at: draft)
         let input = try FileHandle(forReadingFrom: source)
         defer { try? input.close() }
         let output = try createDraft(draft)
         defer { try? output.close() }
-        var copied: off_t = 0
+        var copied: Int64 = 0
         while copied < size {
             if cancel.isCancelled { throw CancellationError() }
             try autoreleasepool {
@@ -114,7 +148,7 @@ extension GameFile {
                     throw SafeOutput.WriteError.incomplete
                 }
                 try output.write(contentsOf: chunk)
-                copied += off_t(chunk.count)
+                copied += Int64(chunk.count)
             }
             progress(Double(copied) / Double(size))
         }

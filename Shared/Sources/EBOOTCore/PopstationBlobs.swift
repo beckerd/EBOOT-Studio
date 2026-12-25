@@ -9,19 +9,30 @@
 
 import Foundation
 
-enum PopstationBlobs {
-    static let basicTOC = load("_basic_toc")
-    static let psTitleData = load("_pstitledata")
-    static let startDatHeader = load("_startdatheader")
-    static let startDatFooter = load("_startdatfooter")
-    static let logoBuffer = load("_logo_buffer")
-    static let dataPSPBody = load("_datapspbody")
+struct PopstationBlobs {
+    let basicTOC, psTitleData, startDatHeader, startDatFooter, logoBuffer, dataPSPBody: Data
+    var bootBytes: Int { startDatHeader.count + logoBuffer.count + startDatFooter.count }
 
-    private static func load(_ name: String) -> Data {
-        guard let url = EngineResources.url(name, "bin"),
-              let data = try? Data(contentsOf: url) else {
-            fatalError("Missing bundled resource: \(name).bin")
+    struct InvalidResource: LocalizedError {
+        let name: String
+        var errorDescription: String? {
+            "The conversion file \(name).bin is missing or incomplete. Reinstall EBOOT Studio and try again."
         }
-        return data
+    }
+
+    // The converter patches fixed offsets in these files. Validate the whole
+    // set before writing, even when the app was only partially extracted.
+    init(locate: (String, String) -> URL? = EngineResources.url) throws {
+        func load(_ name: String, size: Int) throws -> Data {
+            guard let url = locate(name, "bin"), let data = try? Data(contentsOf: url),
+                  data.count == size else { throw InvalidResource(name: name) }
+            return data
+        }
+        basicTOC = try load("_basic_toc", size: 40)
+        psTitleData = try load("_pstitledata", size: 1024)
+        startDatHeader = try load("_startdatheader", size: 80)
+        startDatFooter = try load("_startdatfooter", size: 4976)
+        logoBuffer = try load("_logo_buffer", size: 10344)
+        dataPSPBody = try load("_datapspbody", size: 19008)
     }
 }

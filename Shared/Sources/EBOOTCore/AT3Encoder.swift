@@ -5,7 +5,9 @@
 //  Encodes sound as ATRAC3, the format of the menu's music (SND0.AT3).
 //
 
+#if !EBOOT_PORTABLE
 import Accelerate
+#endif
 import Foundation
 
 // The Mac has no ATRAC3 encoder, so this is one. ATRAC3 is defined by what

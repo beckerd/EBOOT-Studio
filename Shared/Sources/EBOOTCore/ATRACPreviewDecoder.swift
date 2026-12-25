@@ -78,6 +78,10 @@ nonisolated enum ATRACPreviewDecoder {
 
     @concurrent
     static func wave(from data: Data) async throws -> Data {
+        try waveFile(from: data)
+    }
+
+    static func waveFile(from data: Data) throws -> Data {
         guard let sound = AT3Inspector.parse(data) else { throw Failure.damaged }
         let samples = try decode(data, sound: sound)
         let payload = samples.count * 2

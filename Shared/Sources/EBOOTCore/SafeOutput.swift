@@ -18,27 +18,18 @@ nonisolated final class CancelToken: @unchecked Sendable {
 }
 
 // Read fresh attributes instead of URL resource values, which can be cached
-// for the lifetime of a window. stat follows links to the actual game.
+// for the lifetime of a window. This follows links to the actual game.
 nonisolated struct FileRevision: Equatable, Sendable {
-    private let device: dev_t
-    private let inode: ino_t
-    let size: off_t
-    private let seconds: Int
-    private let nanoseconds: Int
+    private let status: FileSystem.Status
+    var size: Int64 { status.size }
 
     init(at url: URL) throws {
-        var info = stat()
-        guard stat(url.path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        guard info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EINVAL) }
-        device = info.st_dev
-        inode = info.st_ino
-        size = info.st_size
-        seconds = info.st_mtimespec.tv_sec
-        nanoseconds = info.st_mtimespec.tv_nsec
+        status = try FileSystem.status(of: url)
     }
 
+    // Some network drives give every file the number zero.
     func identifiesSameFile(as other: FileRevision) -> Bool {
-        device == other.device && inode == other.inode
+        status.file != 0 && status.device == other.status.device && status.file == other.status.file
     }
 }
 
@@ -46,12 +37,15 @@ nonisolated enum SafeOutput {
     enum WriteError: LocalizedError {
         case changed
         case incomplete
+        case exportOverGame
         case insufficientSpace(required: UInt64, available: UInt64)
 
         var errorDescription: String? {
             switch self {
             case .changed:
                 return "The file changed on disk. Reopen it to see the latest version before saving."
+            case .exportOverGame:
+                return "Choose a different name or folder. Exporting here would overwrite the open game."
             case .insufficientSpace(let required, let available):
                 func size(_ bytes: UInt64) -> String {
                     Int64(clamping: bytes).formatted(.byteCount(style: .file))
@@ -66,10 +60,8 @@ nonisolated enum SafeOutput {
     // Check the actual destination volume. Some network volumes do not
     // expose capacity, so writes must still handle errors from the file system.
     static func requireSpace(bytes: UInt64, at file: URL) throws {
-        var volume = statfs()
-        guard statfs(file.deletingLastPathComponent().path, &volume) == 0 else { return }
-        let (available, overflow) = UInt64(volume.f_bavail).multipliedReportingOverflow(by: UInt64(volume.f_bsize))
-        if !overflow, bytes > available {
+        guard let available = FileSystem.freeSpace(in: file.deletingLastPathComponent()) else { return }
+        if bytes > available {
             throw WriteError.insufficientSpace(required: bytes, available: available)
         }
     }
@@ -88,6 +80,15 @@ nonisolated enum SafeOutput {
         catch let error as POSIXError where error.code == .ENOENT { return nil }
     }
 
+    static func export(_ data: Data, from source: URL, to destination: URL) throws {
+        guard !data.isEmpty else { throw WriteError.incomplete }
+        try write(to: destination) { draft in
+            guard !isSameFile(source, destination) else { throw WriteError.exportOverGame }
+            try requireSpace(bytes: UInt64(data.count), at: draft)
+            try data.write(to: draft)
+        }
+    }
+
     // The draft lives in a private directory on the destination volume. All
     // fallible work, including cancellation checks, happens before publication.
     @discardableResult
@@ -96,12 +97,10 @@ nonisolated enum SafeOutput {
         if isCancelled() { throw CancellationError() }
         let scoped = destination.startAccessingSecurityScopedResource()
         defer { if scoped { destination.stopAccessingSecurityScopedResource() } }
-        let manager = FileManager.default
         let target = destination.resolvingSymlinksInPath()
         let original = try revision(at: target)
-        let folder = try manager.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                     appropriateFor: target, create: true)
-        defer { try? manager.removeItem(at: folder) }
+        let folder = try FileSystem.makeDraftFolder(for: target, replacing: original != nil)
+        defer { try? FileManager.default.removeItem(at: folder) }
         let draft = folder.appendingPathComponent(target.lastPathComponent)
         try body(draft)
         if isCancelled() { throw CancellationError() }
@@ -113,11 +112,7 @@ nonisolated enum SafeOutput {
         return try commitLock.withLock {
             guard try revision(at: target) == original else { throw WriteError.changed }
             if isCancelled() { throw CancellationError() }
-            if original != nil {
-                _ = try manager.replaceItemAt(target, withItemAt: draft)
-            } else {
-                try manager.moveItem(at: draft, to: target)
-            }
+            try FileSystem.publish(draft, to: target, replacing: original != nil)
             // A failure to fetch metadata after publication must never turn a
             // successful save into a reported failure.
             return (try? FileRevision(at: target)) ?? completed

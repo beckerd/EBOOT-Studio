@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="EBOOT Studio/EBOOTStudio.csproj" />
+  <Project Path="Tests/EBOOTStudio.Tests.csproj" />
+</Solution>

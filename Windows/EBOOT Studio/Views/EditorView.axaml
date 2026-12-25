@@ -1,0 +1,82 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:EBOOTStudio.Views"
+             xmlns:vm="using:EBOOTStudio.ViewModels"
+             x:Class="EBOOTStudio.Views.EditorView"
+             x:ClassModifier="internal"
+             x:DataType="vm:EditorViewModel">
+  <UserControl.Styles>
+    <!-- The game's name, in large type like the title of a page. -->
+    <Style Selector="TextBox.Title">
+      <Setter Property="FontSize" Value="28" />
+      <Setter Property="FontWeight" Value="Bold" />
+      <Setter Property="Margin" Value="-8,0" />
+      <Setter Property="Padding" Value="8,1,8,3" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="Background" Value="Transparent" />
+      <Style Selector="^:pointerover /template/ Border#PART_BorderElement, ^:focus /template/ Border#PART_BorderElement">
+        <Setter Property="Background" Value="{DynamicResource FillBrush}" />
+        <Setter Property="BorderThickness" Value="0" />
+      </Style>
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="0,30,0,0">
+    <DockPanel DockPanel.Dock="Bottom" Margin="20,12" LastChildFill="False">
+      <Button DockPanel.Dock="Left" Classes="Large" Content="Start Over" Command="{Binding StartOverCommand}" />
+      <Button DockPanel.Dock="Right" Classes="Large accent" Content="Save As…" Command="{Binding SaveCommand}" ToolTip.Tip="Ctrl+S" />
+    </DockPanel>
+    <Border DockPanel.Dock="Bottom" Classes="Line" />
+
+    <ScrollViewer>
+      <StackPanel MaxWidth="600" Margin="36,6,36,20" Spacing="24">
+        <StackPanel Spacing="6">
+          <DockPanel>
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0" VerticalAlignment="Center"
+                        IsVisible="{Binding Profiles, Converter={x:Static ObjectConverters.IsNotNull}}" ToolTip.Tip="{Binding ProfilesDetail}"
+                        TextElement.Foreground="{DynamicResource SecondaryBrush}" Background="Transparent">
+              <v:Symbol Kind="Sliders" Width="14" Height="14" />
+              <TextBlock Classes="Small" Text="{Binding Profiles}" />
+            </StackPanel>
+            <v:Symbol DockPanel.Dock="Left" Kind="DiscOutline" Width="16" Height="16" Margin="0,0,7,0"
+                      IsVisible="{Binding IsDisc}" Foreground="{DynamicResource SecondaryBrush}" />
+            <v:Symbol DockPanel.Dock="Left" Kind="Gamepad" Width="17" Height="17" Margin="0,0,7,0"
+                      IsVisible="{Binding !IsDisc}" Foreground="{DynamicResource SecondaryBrush}" />
+            <Grid ColumnDefinitions="Auto,Auto" HorizontalAlignment="Left">
+              <TextBlock Classes="Detail" Text="{Binding FileName}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"
+                         MaxWidth="330" ToolTip.Tip="{Binding FilePath}" />
+              <TextBlock Grid.Column="1" Classes="Detail Faint" Text="Edited" Margin="7,0,0,0" IsVisible="{Binding IsEdited}" />
+            </Grid>
+          </DockPanel>
+          <Panel>
+            <TextBox Classes="Title" Text="{Binding Title}" PlaceholderText="Game Title" IsVisible="{Binding CanRename}"
+                     AutomationProperties.Name="Game title" />
+            <TextBlock Classes="Title" Text="Untitled" IsVisible="{Binding !CanRename}" Foreground="{DynamicResource SecondaryBrush}" />
+          </Panel>
+          <TextBlock Classes="Detail Faint" IsVisible="{Binding CanRename}"
+                     Text="The name shown on the PSP. Click it to rename the game." />
+          <TextBlock Classes="Detail Faint" IsVisible="{Binding !CanRename}"
+                     Text="This file has no PARAM.SFO, so its name can’t be changed." />
+        </StackPanel>
+
+        <!-- A line above each group, none inside one. -->
+        <ItemsControl ItemsSource="{Binding Groups}">
+          <ItemsControl.ItemTemplate>
+            <DataTemplate>
+              <StackPanel>
+                <Border Classes="Line" />
+                <ItemsControl ItemsSource="{Binding}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vm:SlotViewModel">
+                      <v:SlotView />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </StackPanel>
+            </DataTemplate>
+          </ItemsControl.ItemTemplate>
+        </ItemsControl>
+      </StackPanel>
+    </ScrollViewer>
+  </DockPanel>
+</UserControl>

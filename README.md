@@ -2,7 +2,7 @@
 
 <img width="200" alt="icon_256" src="https://github.com/user-attachments/assets/a71ee610-52f5-45a0-9be4-3af3ae733727" />
 
-A native macOS app for customizing the artwork of PSP games (`EBOOT.PBP` files, ISOs, and CSOs) and converting PlayStation 1 disc images into PSP `EBOOT.PBP` files.
+An app for macOS and Windows for customizing the artwork of PSP games (`EBOOT.PBP` files, ISOs, and CSOs) and converting PlayStation 1 disc images into PSP `EBOOT.PBP` files.
 
 EBOOT Studio is a GUI wrapper around two existing projects — [pop-fe](https://github.com/sahlberg/pop-fe) and Neill Corlett's `unecm` — with their conversion logic ported to Swift so everything runs natively, no external tools required.
 
@@ -44,7 +44,10 @@ The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not c
 
 ## Download
 
-Grab `EBOOT Studio.app` from the [Releases](../../releases) page. EBOOT Studio 1.2 requires macOS 26.5 or later on Apple Silicon or Intel.
+Get EBOOT Studio 1.2 from the [Releases](../../releases) page.
+
+- **macOS:** `EBOOT Studio.app` requires macOS 26.5 or later on Apple Silicon or Intel.
+- **Windows:** the Windows ZIP requires 64-bit Windows 10 or 11 on an Intel or AMD processor. Extract the whole ZIP, then open `EBOOT Studio.exe` and leave the files beside it where they are. The app isn't signed, so Windows may warn you the first time. Choose **More info**, then **Run anyway**.
 
 ## Usage
 
@@ -56,6 +59,10 @@ Games converted this way run under POPS, Sony's official PS1 emulator, on a PSP 
 
 ## Building
 
+The file formats, the converter, and the audio encoder are in `Shared` and written in Swift. Both apps use them. `Mac` has the SwiftUI app and `Windows` has the [Avalonia](https://avaloniaui.net) app, written in C#.
+
+### macOS
+
 Open `Mac/EBOOT Studio.xcodeproj` in Xcode and build the *EBOOT Studio* target. No package dependencies. The project has no development team configured — select your own team under *Signing & Capabilities* (or leave it empty and sign to run locally).
 
 To run the regression tests, select the *EBOOT Studio Tests* scheme and choose **Product → Test**, or run the following command from the repository root.
@@ -65,6 +72,18 @@ xcodebuild test -project 'Mac/EBOOT Studio.xcodeproj' -scheme 'EBOOT Studio Test
 ```
 
 Tests use temporary files and synthetic disc images. They cover interrupted saves, conflicting edits, discard prompts, low disk space, PBP offsets, CUE track layout, disc ID detection, POPS profiles, SUB position overrides, audio encoding, preview decoding, trimming, and cropping.
+
+### Windows
+
+Install [Swift 6.4](https://www.swift.org/install/windows/), the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0), and [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows). The instructions for Swift include Visual Studio's C++ tools, which are also needed. Then run the following command from the repository root.
+
+```powershell
+pwsh scripts/build-windows.ps1
+```
+
+The script builds the engine and the app, downloads FFmpeg and checks it, runs the app's tests, and leaves a ZIP in `build/windows`. To run the engine's own tests on Windows, use `swift test --package-path Shared --build-system native`.
+
+### POPS profiles
 
 The offline profile index is included in the project. To regenerate it, download the [pinned pop-fe source archive](https://codeload.github.com/sahlberg/pop-fe/tar.gz/3b84838a753282b495def6e4ba8f6d73e2aa06c9) and pass its local path to `python3 scripts/build-pops-profiles.py`. The script verifies the archive and indexes only unambiguous disc mappings. It does not run upstream code.
 
@@ -82,6 +101,9 @@ The bundled popstation template blobs (`Resources/_*.bin`) originate from the po
 - The PSP homebrew community's documentation of the PBP and PSAR formats
 - [FFmpeg](https://ffmpeg.org) (LGPL-2.1+) — the ATRAC3 encoder is written against its decoder, and the format's tables come from it
 - [PPSSPP standalone ATRAC decoder](https://github.com/hrydgard/ppsspp/tree/e125f0007aa663a98cbe64de060fff2869d41044/ext/at3_standalone) — the editor uses the bundled FFmpeg-based ATRAC3 and ATRAC3plus decoders for music previews. See the [source and modification notice](Shared/Sources/EBOOTCore/Resources/ATRAC-Notice.txt) and [LGPL](Shared/Sources/EBOOTCore/Resources/LGPL-2.1.txt).
+- [FFmpeg](https://ffmpeg.org) with [x264](https://www.videolan.org/developers/x264.html) (GPL-3.0 build by [gyan.dev](https://www.gyan.dev/ffmpeg/builds/)) — the Windows app comes with these programs to read videos and sound and to encode animated icons. macOS does this itself.
+- [Avalonia](https://github.com/AvaloniaUI/Avalonia) and [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) (MIT) — the interface and symbols of the Windows app
+- [zlib](https://zlib.net) — compression on Windows
 - [atracdenc](https://github.com/dcherednik/atracdenc), [vgmstream](https://github.com/vgmstream/vgmstream), [pspautotests](https://github.com/hrydgard/pspautotests), and [PPSSPP](https://github.com/hrydgard/ppsspp) — what is known about the AT3 file around the sound comes from their sources and hardware tests
 - [pspbuild](https://github.com/ItsNoHax/pspbuild), [PSX2PSP-Reborn](https://github.com/hkmodd/PSX2PSP-Reborn), and [psp-game-preview-crop](https://github.com/robvagin/psp-game-preview-crop) (MIT) — their notes on the PMF container were the starting point for the animated icon writer, which was then matched byte for byte against a retail game's icon
 

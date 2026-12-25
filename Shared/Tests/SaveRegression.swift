@@ -75,6 +75,61 @@ struct SaveRegression {
         }
     }
 
+    @Test static func newDestinationAppearsOnlyAtPublication() throws {
+        try withFolder { folder in
+            let target = folder.appendingPathComponent("New Game.pbp")
+            let contents = Data("Complete".utf8)
+            for cancel in [true, false] {
+                let token = CancelToken()
+                do {
+                    try SafeOutput.write(to: target, isCancelled: { token.isCancelled }) { draft in
+                        try contents.write(to: draft)
+                        #expect(!FileManager.default.fileExists(atPath: target.path))
+                        token.isCancelled = cancel
+                    }
+                    #expect(!cancel)
+                    #expect(try Data(contentsOf: target) == contents)
+                } catch is CancellationError {
+                    #expect(cancel)
+                    #expect(!FileManager.default.fileExists(atPath: target.path))
+                }
+            }
+        }
+    }
+
+    @Test static func exportDoesNotReplaceGameThroughAlias() throws {
+        try withFolder { folder in
+            let source = folder.appendingPathComponent("game.pbp")
+            let link = folder.appendingPathComponent("ICON0.PNG")
+            let original = Data("Game".utf8)
+            try original.write(to: source)
+            try FileManager.default.linkItem(at: source, to: link)
+            for destination in [source, link] {
+                do {
+                    try SafeOutput.export(Data("Picture".utf8), from: source, to: destination)
+                    Issue.record("Export overwrote the open game")
+                } catch SafeOutput.WriteError.exportOverGame {}
+                #expect(try Data(contentsOf: destination) == original)
+            }
+        }
+    }
+
+    @Test static func rejectsDamagedTitleTablesBeforeEditing() throws {
+        let original = DiscRegression.title("Title")
+        #expect(try ParamSFO(data: original).string(forKey: "TITLE") == "Title")
+        // Table offsets, index count, used size, padded size and value offset.
+        for offset in [8, 12, 16, 24, 28, 32] {
+            var damaged = original
+            damaged.replaceSubrange(offset..<(offset + 4), with: repeatElement(UInt8.max, count: 4))
+            #expect(throws: PBPError.self) { try ParamSFO(data: damaged) }
+        }
+        var unterminated = original
+        let start = Int(original.readUInt32LE(at: 8))
+        let end = Int(original.readUInt32LE(at: 12))
+        unterminated.replaceSubrange(start..<end, with: repeatElement(65, count: end - start))
+        #expect(throws: PBPError.self) { try ParamSFO(data: unterminated) }
+    }
+
     @Test static func saveAsCreatesANewDiscAndAllowsFurtherEdits() throws {
         try withFolder { folder in
             let source = folder.appendingPathComponent("original.iso")
@@ -110,7 +165,10 @@ struct SaveRegression {
                 Issue.record("The slower save overwrote a newer version")
             } catch SafeOutput.WriteError.changed {}
             #expect(try Data(contentsOf: url) == newer)
-            #expect(try FileManager.default.destinationOfSymbolicLink(atPath: alias.path) == url.path)
+            // The link is still one, and still leads there.
+            let kind = try FileManager.default.attributesOfItem(atPath: alias.path)[.type] as? FileAttributeType
+            #expect(kind == .typeSymbolicLink)
+            #expect(try Data(contentsOf: alias) == newer)
         }
     }
 

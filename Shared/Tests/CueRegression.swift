@@ -5,7 +5,9 @@
 //  CueRegression.swift
 //
 
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
 import Testing
 

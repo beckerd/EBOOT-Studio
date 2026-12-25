@@ -100,6 +100,12 @@ struct DiscRegression {
         try fixture(at: source)
         let original = try Data(contentsOf: source)
         try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: source.path)
+        // Windows only knows whether a file can be written to, and says 0o400.
+        func permissions() throws -> Int? {
+            (try FileManager.default.attributesOfItem(atPath: source.path)[.posixPermissions] as? NSNumber)?.intValue
+        }
+        let readOnly = try #require(try permissions())
+        #expect(readOnly & 0o222 == 0)
         try Data("old target".utf8).write(to: target)
         var editor = GameFile.iso(try PSPISOFile(url: source))
         try editor.setTitle("Copy")
@@ -107,9 +113,8 @@ struct DiscRegression {
                             cancel: CancelToken(), progress: { _ in })
         let copy = try PSPISOFile(url: target)
         let after = try Data(contentsOf: source)
-        let attributes = try FileManager.default.attributesOfItem(atPath: source.path)
         #expect(copy.sections == editor.sections && after == original)
-        #expect((attributes[.posixPermissions] as? NSNumber)?.intValue == 0o444)
+        #expect(try permissions() == readOnly)
     }
 
     static func patchWithoutRevisionCheck(_ file: PSPISOFile, at url: URL) throws {

@@ -1,0 +1,109 @@
+<v:PanelWindow xmlns="https://github.com/avaloniaui"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+               xmlns:v="using:EBOOTStudio.Views"
+               xmlns:vm="using:EBOOTStudio.ViewModels"
+               x:Class="EBOOTStudio.Views.TrimWindow"
+               x:ClassModifier="internal"
+               x:DataType="vm:TrimViewModel"
+               Title="{Binding Heading}" Icon="/Assets/AppIcon.ico">
+  <v:PanelWindow.Styles>
+    <Style Selector="v|ZoomSlider:pressed">
+      <Setter Property="IsPressed" Value="True" />
+    </Style>
+  </v:PanelWindow.Styles>
+
+  <Panel>
+    <DockPanel Width="584" Margin="0,30,0,20">
+      <DockPanel DockPanel.Dock="Bottom" LastChildFill="False" Margin="22,14,22,0">
+        <Button DockPanel.Dock="Left" Classes="Large" Content="Cancel" Command="{Binding CancelCommand}" IsCancel="True" />
+        <Button DockPanel.Dock="Right" Classes="Large accent" Content="Use Clip" Command="{Binding UseClipCommand}" IsDefault="True" />
+      </DockPanel>
+      <Border DockPanel.Dock="Bottom" Classes="Line" Margin="22,14,22,0" />
+
+      <ScrollViewer>
+        <StackPanel Spacing="12" Margin="22,0">
+          <StackPanel Spacing="2">
+            <TextBlock Classes="Heading" Text="{Binding Heading}" />
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Right" Classes="Detail Digits" Text="{Binding Length}" Margin="12,0,0,0" />
+              <TextBlock Classes="Detail" Text="{Binding FileName}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+          </StackPanel>
+
+          <Border Height="300" CornerRadius="10" ClipToBounds="True" IsVisible="{Binding HasPicture}">
+            <v:CropView Name="Crop" Picture="{Binding Picture}" SourceSize="{Binding SourceSize}" Trim="{Binding Clip, Mode=OneWay}"
+                        IsFramed="{Binding IsFramed}" IsZooming="{Binding #ZoomSlider.IsPressed}" />
+          </Border>
+
+          <DockPanel Height="32">
+            <Button DockPanel.Dock="Left" Classes="Symbol" Width="32" Height="32" CornerRadius="16" Background="{DynamicResource FillHoverBrush}"
+                    Foreground="{DynamicResource TextBrush}" Command="{Binding PlayCommand}"
+                    ToolTip.Tip="Play or pause the selection (Space)" AutomationProperties.Name="{Binding PlayHint}">
+              <Panel Width="15" Height="15">
+                <v:Symbol Kind="Play" IsVisible="{Binding !IsPlaying}" />
+                <v:Symbol Kind="Pause" IsVisible="{Binding IsPlaying}" />
+              </Panel>
+            </Button>
+            <TextBlock DockPanel.Dock="Left" Classes="Digits" FontWeight="Medium" Text="{Binding PositionText}" Margin="11,0,0,0" VerticalAlignment="Center" />
+
+            <Panel DockPanel.Dock="Right" Width="238" IsVisible="{Binding IsFramed}">
+              <DockPanel IsVisible="{Binding IsFill}">
+                <RepeatButton DockPanel.Dock="Left" Classes="Symbol" Command="{Binding ZoomOutCommand}" ToolTip.Tip="Zoom out" AutomationProperties.Name="Zoom out">
+                  <v:Symbol Kind="Minus" Width="18" Height="18" />
+                </RepeatButton>
+                <TextBlock DockPanel.Dock="Right" Classes="Digits" FontSize="13" Text="{Binding ZoomText}" Width="44" TextAlignment="Right" VerticalAlignment="Center" />
+                <RepeatButton DockPanel.Dock="Right" Classes="Symbol" Command="{Binding ZoomInCommand}" ToolTip.Tip="Zoom in" AutomationProperties.Name="Zoom in">
+                  <v:Symbol Kind="Plus" Width="18" Height="18" />
+                </RepeatButton>
+                <v:ZoomSlider x:Name="ZoomSlider" Minimum="1" Maximum="4" Value="{Binding Zoom}" SmallChange="0.1" LargeChange="0.5" Margin="6,0" VerticalAlignment="Center"
+                              ToolTip.Tip="Zoom to crop out black bars. Drag the picture to reposition it." AutomationProperties.Name="Crop zoom">
+                  <v:ZoomSlider.Resources>
+                    <x:Double x:Key="SliderHorizontalThumbWidth">16</x:Double>
+                    <x:Double x:Key="SliderHorizontalThumbHeight">16</x:Double>
+                    <GridLength x:Key="SliderPreContentMargin">8</GridLength>
+                    <GridLength x:Key="SliderPostContentMargin">8</GridLength>
+                  </v:ZoomSlider.Resources>
+                </v:ZoomSlider>
+              </DockPanel>
+              <TextBlock Classes="Detail Small" IsVisible="{Binding IsFit}" Text="Show the full frame with padding." VerticalAlignment="Center" HorizontalAlignment="Right" />
+              <TextBlock Classes="Detail Small" IsVisible="{Binding IsStretch}" Text="Stretch the full frame to fit the icon." VerticalAlignment="Center" HorizontalAlignment="Right" />
+            </Panel>
+            <Border Classes="Segments" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsFramed}"
+                    ToolTip.Tip="Fill crops to the icon. Fit preserves the full frame. Stretch changes the proportions.">
+              <StackPanel Orientation="Horizontal">
+                <RadioButton Classes="Segment" GroupName="Mode" Content="Fill" IsChecked="{Binding IsFill}" />
+                <RadioButton Classes="Segment" GroupName="Mode" Content="Fit" IsChecked="{Binding IsFit}" />
+                <RadioButton Classes="Segment" GroupName="Mode" Content="Stretch" IsChecked="{Binding IsStretch}" />
+              </StackPanel>
+            </Border>
+          </DockPanel>
+
+          <StackPanel Spacing="6">
+            <v:ClipTimeline Name="Timeline" Total="{Binding Total, Mode=OneWay}" Trim="{Binding Clip, Mode=OneWay}" Position="{Binding Position, Mode=OneWay}"
+                            Thumbnails="{Binding Thumbnails}" Loudness="{Binding Loudness}" />
+            <Panel>
+              <Button Name="StartButton" Classes="Bare" HorizontalAlignment="Left" Padding="4,2" ToolTip.Tip="Click to select this edge, then use ← or → to adjust by 0.01 seconds.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <TextBlock Classes="Detail" Text="Start" />
+                  <TextBlock Classes="Digits" FontSize="13" FontWeight="Medium" Text="{Binding StartText}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+              <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <TextBlock Classes="Digits" FontSize="13" FontWeight="SemiBold" Text="{Binding DurationText}" VerticalAlignment="Center" />
+                <TextBlock Classes="Detail" Text="/ 15 s" />
+              </StackPanel>
+              <Button Name="EndButton" Classes="Bare" HorizontalAlignment="Right" Padding="4,2" ToolTip.Tip="Click to select this edge, then use ← or → to adjust by 0.01 seconds.">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <TextBlock Classes="Detail" Text="End" />
+                  <TextBlock Classes="Digits" FontSize="13" FontWeight="Medium" Text="{Binding EndText}" VerticalAlignment="Center" />
+                </StackPanel>
+              </Button>
+            </Panel>
+          </StackPanel>
+          <TextBlock Classes="Detail Small Error" Text="{Binding Error}" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+    <Border Height="30" VerticalAlignment="Top" Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar" />
+  </Panel>
+</v:PanelWindow>

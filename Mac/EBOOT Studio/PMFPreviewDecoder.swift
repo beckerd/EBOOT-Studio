@@ -8,15 +8,14 @@ import Foundation
 import Synchronization
 import VideoToolbox
 
-// Extract only the selected H.264 stream. The index, padding and other
-// streams have their own packets and must never reach the video decoder.
+// The pictures of an animated icon, the way VideoToolbox takes them.
 nonisolated struct PMFPreviewStream {
     let format: CMVideoFormatDescription
     let pictures: [Data]
 
     init(data: Data) throws {
         guard PMFInspector.isComplete(data) else { throw PMFError.unexpectedStream }
-        let bytes = try Self.videoBytes(in: data)
+        let bytes = try PMFReader.video(in: data)
         var sequence: Data?
         var picture: Data?
         var frames: [Data] = []
@@ -64,36 +63,6 @@ nonisolated struct PMFPreviewStream {
         }
         self.format = description
         self.pictures = frames
-    }
-
-    private static func videoBytes(in data: Data) throws -> Data {
-        let start = data.startIndex + Int(data.readUInt32BE(at: 8))
-        let end = start + Int(data.readUInt32BE(at: 12))
-        var video = Data()
-        var streamID: UInt8?
-        for pack in stride(from: start, to: end, by: 2048) {
-            try Task.checkCancellation()
-            let limit = min(end, pack + 2048)
-            guard pack + 14 <= limit, data.readUInt32BE(at: pack - data.startIndex) == 0x000001BA else {
-                throw PMFError.unexpectedStream
-            }
-            var p = pack + 14 + Int(data[pack + 13] & 7)
-            while p + 6 <= limit, data[p] == 0, data[p + 1] == 0, data[p + 2] == 1 {
-                let id = data[p + 3]
-                if id == 0xb9 { break } // program end
-                let packetEnd = p + 6 + Int(data[p + 4]) * 256 + Int(data[p + 5])
-                guard packetEnd <= limit else { throw PMFError.unexpectedStream }
-                if id & 0xf0 == 0xe0, streamID == nil || streamID == id {
-                    streamID = id
-                    guard p + 9 <= packetEnd else { throw PMFError.unexpectedStream }
-                    let body = p + 9 + Int(data[p + 8])
-                    guard body <= packetEnd else { throw PMFError.unexpectedStream }
-                    video.append(data[body..<packetEnd])
-                }
-                p = packetEnd
-            }
-        }
-        return video
     }
 }
 

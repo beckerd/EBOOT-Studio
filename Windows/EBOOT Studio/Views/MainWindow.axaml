@@ -1,0 +1,32 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:v="using:EBOOTStudio.Views"
+        xmlns:vm="using:EBOOTStudio.ViewModels"
+        x:Class="EBOOTStudio.Views.MainWindow"
+        x:ClassModifier="internal"
+        x:DataType="vm:StudioViewModel"
+        Title="EBOOT Studio" Icon="/Assets/AppIcon.ico"
+        Width="640" Height="700" MinWidth="560" MinHeight="480"
+        WindowStartupLocation="CenterScreen"
+        ExtendClientAreaToDecorationsHint="True"
+        WindowDrawnDecorations.TitleBarDecorations="MinimizeButton, MaximizeButton, CloseButton">
+  <Window.KeyBindings>
+    <KeyBinding Gesture="Ctrl+O" Command="{Binding ChooseGameCommand}" />
+    <KeyBinding Gesture="Ctrl+S" Command="{Binding Editor.SaveCommand, FallbackValue={x:Null}}" />
+  </Window.KeyBindings>
+
+  <Panel>
+    <v:WelcomeView IsVisible="{Binding IsWelcoming}" />
+    <ContentControl Content="{Binding Editor}">
+      <ContentControl.DataTemplates>
+        <DataTemplate DataType="vm:EditorViewModel">
+          <v:EditorView />
+        </DataTemplate>
+      </ContentControl.DataTemplates>
+    </ContentControl>
+    <v:CardHost Card="{Binding Card}" />
+    <!-- There's no title bar to see, but the window still moves by its top edge. -->
+    <Border Height="30" VerticalAlignment="Top" Background="Transparent"
+            WindowDecorationProperties.ElementRole="TitleBar" />
+  </Panel>
+</Window>

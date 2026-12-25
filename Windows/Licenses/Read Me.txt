@@ -1,0 +1,26 @@
+EBOOT Studio is free software under the GNU General Public License, version 2.
+See EBOOT Studio.txt. Its source code is at
+https://github.com/beckerd/EBOOT-Studio
+
+It comes with the work of others.
+
+In the app
+- Avalonia, SkiaSharp, HarfBuzzSharp, MicroCom, Tmds.DBus and the Fluent UI
+  System Icons. See MIT.txt.
+- Skia, HarfBuzz and the libraries inside them. See Skia and HarfBuzz.txt.
+- ANGLE. See ANGLE.txt.
+- .NET. See .NET.txt and .NET Third-Party Notices.txt.
+- .NET Community Toolkit. See Community Toolkit.txt.
+
+In the Engine folder
+- zlib. See zlib.txt.
+- The runtime of the Swift language, with Foundation and Dispatch. See Swift.txt.
+- ICU, which comes with Foundation. See ICU.txt.
+- The Microsoft Visual C++ Runtime, which Microsoft lets apps include.
+- Work from pop-fe, FFmpeg, PPSSPP and the POPS research community. See
+  ATRAC-Notice.txt, POPS-Notice.txt and LGPL-2.1.txt in Engine\Resources.
+
+In the FFmpeg folder
+- FFmpeg with x264 and other libraries, under the GNU General Public License,
+  version 3. These are separate programs that EBOOT Studio starts. LICENSE has
+  the license, and README.txt says where the build and its source code come from.

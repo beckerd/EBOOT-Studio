@@ -11,7 +11,8 @@ under GPL version 2 as described in section 3 of the LGPL. The original
 notices are retained in the source and the LGPL is included with the app.
 
 Local changes for EBOOT Studio, December 2026
-- Use posix_memalign and free in mem.cpp.
+- Use posix_memalign and free in mem.cpp, and _aligned_malloc and _aligned_free
+  on Windows.
 - Select the portable DSP implementation in atrac3plusdsp.cpp.
 - Enable checked bit reads in compat.h and mark unused variables.
 - Check allocations and transform initialization, clean up partial decoders,
