@@ -1,3 +1,6 @@
+#if canImport(EBOOTCore)
+@testable import EBOOTCore
+#endif
 import CryptoKit
 import Foundation
 import Testing

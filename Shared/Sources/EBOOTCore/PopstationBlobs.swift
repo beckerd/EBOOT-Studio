@@ -10,8 +10,6 @@
 import Foundation
 
 enum PopstationBlobs {
-    // The app and its unhosted test bundle both carry the template files.
-    private final class Resources {}
     static let basicTOC = load("_basic_toc")
     static let psTitleData = load("_pstitledata")
     static let startDatHeader = load("_startdatheader")
@@ -20,7 +18,7 @@ enum PopstationBlobs {
     static let dataPSPBody = load("_datapspbody")
 
     private static func load(_ name: String) -> Data {
-        guard let url = Bundle(for: Resources.self).url(forResource: name, withExtension: "bin"),
+        guard let url = EngineResources.url(name, "bin"),
               let data = try? Data(contentsOf: url) else {
             fatalError("Missing bundled resource: \(name).bin")
         }

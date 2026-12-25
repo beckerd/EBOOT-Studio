@@ -1,5 +1,5 @@
 EBOOT Studio includes the standalone FFmpeg ATRAC3 and ATRAC3plus decoders
-maintained by the PPSSPP project. The source is in EBOOT Studio/ATRAC.
+maintained by the PPSSPP project. The source is in Shared/Sources/CATRAC/ATRAC.
 
 https://github.com/hrydgard/ppsspp/tree/e125f0007aa663a98cbe64de060fff2869d41044/ext/at3_standalone
 https://ffmpeg.org/

@@ -38,6 +38,18 @@
 			path = Tests;
 			sourceTree = "<group>";
 		};
+		BB01000100000000000000A1 /* Shared */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = Shared;
+			path = ../Shared/Sources;
+			sourceTree = "<group>";
+		};
+		BB01000100000000000000A2 /* Shared Tests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			name = "Shared Tests";
+			path = ../Shared/Tests;
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -61,7 +73,9 @@
 			isa = PBXGroup;
 			children = (
 				BEBF218A2FFCDB5B005A4A98 /* EBOOT Studio */,
+				BB01000100000000000000A1 /* Shared */,
 				BB0100010000000000000004 /* Tests */,
+				BB01000100000000000000A2 /* Shared Tests */,
 				BEBF21892FFCDB5B005A4A98 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -92,6 +106,7 @@
 			);
 			fileSystemSynchronizedGroups = (
 				BEBF218A2FFCDB5B005A4A98 /* EBOOT Studio */,
+				BB01000100000000000000A1 /* Shared */,
 			);
 			name = "EBOOT Studio";
 			packageProductDependencies = (
@@ -112,7 +127,9 @@
 			dependencies = ();
 			fileSystemSynchronizedGroups = (
 				BEBF218A2FFCDB5B005A4A98 /* EBOOT Studio */,
+				BB01000100000000000000A1 /* Shared */,
 				BB0100010000000000000004 /* Tests */,
+				BB01000100000000000000A2 /* Shared Tests */,
 			);
 			name = "EBOOT Studio Tests";
 			productName = "EBOOT Studio Tests";
@@ -335,7 +352,7 @@
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "EBOOT Studio/ATRACBridge.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "../Shared/Sources/CATRAC/include/ATRACBridge.h";
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -369,7 +386,7 @@
 				REGISTER_APP_GROUPS = YES;
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "EBOOT Studio/ATRACBridge.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "../Shared/Sources/CATRAC/include/ATRACBridge.h";
 				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
@@ -385,7 +402,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "com.dbelement.EBOOT-Studio.Tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "EBOOT Studio/ATRACBridge.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "../Shared/Sources/CATRAC/include/ATRACBridge.h";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Debug;
@@ -398,7 +415,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = "com.dbelement.EBOOT-Studio.Tests";
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_OBJC_BRIDGING_HEADER = "EBOOT Studio/ATRACBridge.h";
+				SWIFT_OBJC_BRIDGING_HEADER = "../Shared/Sources/CATRAC/include/ATRACBridge.h";
 				SWIFT_VERSION = 5.0;
 			};
 			name = Release;

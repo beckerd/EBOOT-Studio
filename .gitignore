@@ -8,6 +8,8 @@ xcuserdata/
 # Build artifacts
 DerivedData/
 build/
+.build/
+.swiftpm/
 *.app
 
 # Local-only icon generator

@@ -1,3 +1,6 @@
+#if canImport(EBOOTCore)
+@testable import EBOOTCore
+#endif
 import Foundation
 import Testing
 

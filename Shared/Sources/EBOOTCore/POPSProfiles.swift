@@ -9,11 +9,10 @@ import Foundation
 // The build script indexes pop-fe's PSP settings by the SHA-256 of the
 // uppercase disc serial. No paths, titles or network lookup are needed.
 nonisolated struct POPSProfiles: Sendable {
-    private final class Resources {}
     private let entries: [String: Data]?
 
     static let bundled: POPSProfiles = {
-        let url = Bundle(for: Resources.self).url(forResource: "POPSProfiles", withExtension: "bin")
+        let url = EngineResources.url("POPSProfiles", "bin")
         return POPSProfiles(data: url.flatMap { try? Data(contentsOf: $0) })
     }()
 

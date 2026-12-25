@@ -56,12 +56,12 @@ Games converted this way run under POPS, Sony's official PS1 emulator, on a PSP 
 
 ## Building
 
-Open `EBOOT Studio.xcodeproj` in Xcode and build the *EBOOT Studio* target. No package dependencies. The project has no development team configured — select your own team under *Signing & Capabilities* (or leave it empty and sign to run locally).
+Open `Mac/EBOOT Studio.xcodeproj` in Xcode and build the *EBOOT Studio* target. No package dependencies. The project has no development team configured — select your own team under *Signing & Capabilities* (or leave it empty and sign to run locally).
 
 To run the regression tests, select the *EBOOT Studio Tests* scheme and choose **Product → Test**, or run the following command from the repository root.
 
 ```sh
-xcodebuild test -project 'EBOOT Studio.xcodeproj' -scheme 'EBOOT Studio Tests' -destination 'platform=macOS'
+xcodebuild test -project 'Mac/EBOOT Studio.xcodeproj' -scheme 'EBOOT Studio Tests' -destination 'platform=macOS'
 ```
 
 Tests use temporary files and synthetic disc images. They cover interrupted saves, conflicting edits, discard prompts, low disk space, PBP offsets, CUE track layout, disc ID detection, POPS profiles, SUB position overrides, audio encoding, preview decoding, trimming, and cropping.
@@ -77,11 +77,11 @@ The bundled popstation template blobs (`Resources/_*.bin`) originate from the po
 ## Credits
 
 - [pop-fe](https://github.com/sahlberg/pop-fe) by Ronnie Sahlberg (LGPL-2.1) — the PSX→PSP converter, CUE/CCD parsing, and template blobs are ported from it
-- [POPS profiles](https://github.com/sahlberg/pop-fe/tree/3b84838a753282b495def6e4ba8f6d73e2aa06c9/pspconfigs) from pop-fe and the PSP community, including Webardo and The_Ho. See the [source and modification notice](EBOOT%20Studio/Resources/POPS-Notice.txt).
+- [POPS profiles](https://github.com/sahlberg/pop-fe/tree/3b84838a753282b495def6e4ba8f6d73e2aa06c9/pspconfigs) from pop-fe and the PSP community, including Webardo and The_Ho. See the [source and modification notice](Shared/Sources/EBOOTCore/Resources/POPS-Notice.txt).
 - `unecm.c` by Neill Corlett (GPLv2) — the ECM decoder is a Swift port
 - The PSP homebrew community's documentation of the PBP and PSAR formats
 - [FFmpeg](https://ffmpeg.org) (LGPL-2.1+) — the ATRAC3 encoder is written against its decoder, and the format's tables come from it
-- [PPSSPP standalone ATRAC decoder](https://github.com/hrydgard/ppsspp/tree/e125f0007aa663a98cbe64de060fff2869d41044/ext/at3_standalone) — the editor uses the bundled FFmpeg-based ATRAC3 and ATRAC3plus decoders for music previews. See the [source and modification notice](EBOOT%20Studio/Resources/ATRAC-Notice.txt) and [LGPL](EBOOT%20Studio/Resources/LGPL-2.1.txt).
+- [PPSSPP standalone ATRAC decoder](https://github.com/hrydgard/ppsspp/tree/e125f0007aa663a98cbe64de060fff2869d41044/ext/at3_standalone) — the editor uses the bundled FFmpeg-based ATRAC3 and ATRAC3plus decoders for music previews. See the [source and modification notice](Shared/Sources/EBOOTCore/Resources/ATRAC-Notice.txt) and [LGPL](Shared/Sources/EBOOTCore/Resources/LGPL-2.1.txt).
 - [atracdenc](https://github.com/dcherednik/atracdenc), [vgmstream](https://github.com/vgmstream/vgmstream), [pspautotests](https://github.com/hrydgard/pspautotests), and [PPSSPP](https://github.com/hrydgard/ppsspp) — what is known about the AT3 file around the sound comes from their sources and hardware tests
 - [pspbuild](https://github.com/ItsNoHax/pspbuild), [PSX2PSP-Reborn](https://github.com/hkmodd/PSX2PSP-Reborn), and [psp-game-preview-crop](https://github.com/robvagin/psp-game-preview-crop) (MIT) — their notes on the PMF container were the starting point for the animated icon writer, which was then matched byte for byte against a retail game's icon
 
