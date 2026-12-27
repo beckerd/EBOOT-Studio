@@ -136,9 +136,12 @@ Copy-License 'avalonia.angle.windows.natives' 'LICENSE' 'ANGLE.txt'
 Copy-License 'communitytoolkit.mvvm' 'License.md' 'Community Toolkit.txt'
 
 'Bundling EBOOT Studio.exe'
+$archivePath = Join-Path $work 'StudioParts.zip'
+if (Test-Path $archivePath) { Remove-Item -LiteralPath $archivePath }
+[IO.Compression.ZipFile]::CreateFromDirectory($parts, $archivePath)
 $publish = Join-Path $work 'publish'
 if (Test-Path $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
-dotnet publish $project -c Release -r win-x64 --self-contained --no-restore --artifacts-path $dotnet -o $publish "-p:StudioPartsDirectory=$parts"
+dotnet publish $project -c Release -r win-x64 --self-contained --no-restore --artifacts-path $dotnet -o $publish "-p:StudioPartsArchive=$archivePath"
 $files = @(Get-ChildItem -LiteralPath $publish -File -Recurse -Force)
 if ($files.Count -ne 1 -or $files[0].Name -ne 'EBOOTStudio.exe') {
     throw "Expected one executable. The SDK published: $($files.FullName -join ', ')"

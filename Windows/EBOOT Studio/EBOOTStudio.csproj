@@ -10,17 +10,14 @@
     <DebugType>embedded</DebugType>
   </PropertyGroup>
 
-  <!-- Swift loads DLLs and resources by path, and FFmpeg runs out of process.
-       The .NET 10 host restores this layout in its per-user bundle cache. -->
-  <PropertyGroup Condition="'$(StudioPartsDirectory)' != ''">
-    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+  <!-- Keep managed assemblies in the bundle. The host extracts native
+       libraries and Parts supplies the separate Swift and FFmpeg files. -->
+  <PropertyGroup Condition="'$(StudioPartsArchive)' != ''">
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
   </PropertyGroup>
-  <ItemGroup Condition="'$(StudioPartsDirectory)' != ''">
-    <Content Include="$(StudioPartsDirectory)\**\*"
-             Link="%(RecursiveDir)%(Filename)%(Extension)"
-             CopyToPublishDirectory="PreserveNewest" />
+  <ItemGroup Condition="'$(StudioPartsArchive)' != ''">
+    <EmbeddedResource Include="$(StudioPartsArchive)" LogicalName="StudioParts.zip" />
   </ItemGroup>
 
   <!-- Some packages bring debugging files that are larger than the app. -->

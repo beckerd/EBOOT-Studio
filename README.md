@@ -85,7 +85,7 @@ pwsh scripts/build-windows.ps1
 
 The script builds the engine and app, downloads and verifies FFmpeg, and tests the packaged app. It writes `build/windows/EBOOT Studio.exe` and a ZIP containing just that EXE. Copy the EXE anywhere to run it.
 
-On first launch, the app unpacks its runtime, engine, media tools, and licenses into the current user's temporary folder (by default, `%TEMP%\.net`). Later launches reuse that cache. Select **Licenses** on the welcome screen to read the bundled notices.
+On first launch, the app unpacks its native libraries, engine, media tools, and licenses into the current user's temporary folder under `%TEMP%\.net` and `%TEMP%\EBOOT Studio`. Later launches reuse those files. Select **Licenses** on the welcome screen to read the bundled notices.
 
 To run the engine's own tests on Windows, use `swift test --package-path Shared --build-system native`.
 

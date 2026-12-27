@@ -9,6 +9,13 @@ internal static class Program
     [STAThread]
     public static int Main(string[] arguments)
     {
+        try { Parts.Prepare(); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            if (arguments is ["--verify-package"]) Console.Error.WriteLine(error);
+            else Alert.Show("EBOOT Studio couldn’t unpack its tools. Check your temporary folder and free disk space.\n\n" + error.Message);
+            return 1;
+        }
         if (arguments is ["--verify-package"]) return VerifyPackage();
         if (!File.Exists(Parts.EngineLibrary))
         {
