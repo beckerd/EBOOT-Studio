@@ -1,7 +1,7 @@
 #Requires -Version 7.2
 <#
 .SYNOPSIS
-Builds EBOOT Studio for Windows, tests it, and packs it as a ZIP.
+Builds and tests a portable EBOOT Studio.exe and puts just that file in a ZIP.
 
 .DESCRIPTION
 Needs a 64-bit Intel or AMD PC with Swift 6.4, the .NET 10 SDK and Visual
@@ -19,10 +19,11 @@ $ProgressPreference = 'SilentlyContinue'
 
 $root = Split-Path $PSScriptRoot
 $work = Join-Path $root 'build/windows'
-$package = Join-Path $work 'EBOOT Studio'
-$engine = Join-Path $package 'Engine'
-$ffmpeg = Join-Path $package 'FFmpeg'
-$licenses = Join-Path $package 'Licenses'
+$parts = Join-Path $work 'bundle-parts'
+$engine = Join-Path $parts 'Engine'
+$ffmpeg = Join-Path $parts 'FFmpeg'
+$licenses = Join-Path $parts 'Licenses'
+$executable = Join-Path $work 'EBOOT Studio.exe'
 
 # Whoever changes the version of FFmpeg has to change its hash as well.
 $ffmpegURL = 'https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip'
@@ -75,7 +76,7 @@ function Copy-Import([string]$library, [string[]]$folders) {
 foreach ($tool in 'swift', 'dotnet') {
     if (-not (Get-Command $tool -ErrorAction Ignore)) { throw "$tool isn't installed, or isn't in the PATH." }
 }
-if (Test-Path $package) { Remove-Item $package -Recurse }
+if (Test-Path $parts) { Remove-Item -LiteralPath $parts -Recurse -Force }
 New-Item $engine, $ffmpeg, $licenses -ItemType Directory | Out-Null
 
 'Building the engine'
@@ -96,11 +97,10 @@ if (Test-Path $locator) {
 }
 Copy-Import (Join-Path $engine 'EBOOTEngine.dll') $folders
 
-'Building the app'
+'Restoring the app and its license files'
 $dotnet = "$work/dotnet"
-dotnet publish "$root/Windows/EBOOT Studio" -c Release -r win-x64 --self-contained --artifacts-path $dotnet -o "$work/app"
-Copy-Item "$work/app/*.dll" $package
-Copy-Item "$work/app/EBOOTStudio.exe" "$package/EBOOT Studio.exe"
+$project = "$root/Windows/EBOOT Studio"
+dotnet restore $project -r win-x64 -p:SelfContained=true -p:Configuration=Release --artifacts-path $dotnet
 
 'Adding FFmpeg'
 $download = Join-Path $work (Split-Path $ffmpegURL -Leaf)
@@ -135,14 +135,54 @@ Copy-License 'skiasharp.nativeassets.win32' 'THIRD-PARTY-NOTICES.txt' 'Skia and 
 Copy-License 'avalonia.angle.windows.natives' 'LICENSE' 'ANGLE.txt'
 Copy-License 'communitytoolkit.mvvm' 'License.md' 'Community Toolkit.txt'
 
+'Bundling EBOOT Studio.exe'
+$publish = Join-Path $work 'publish'
+if (Test-Path $publish) { Remove-Item -LiteralPath $publish -Recurse -Force }
+dotnet publish $project -c Release -r win-x64 --self-contained --no-restore --artifacts-path $dotnet -o $publish "-p:StudioPartsDirectory=$parts"
+$files = @(Get-ChildItem -LiteralPath $publish -File -Recurse -Force)
+if ($files.Count -ne 1 -or $files[0].Name -ne 'EBOOTStudio.exe') {
+    throw "Expected one executable. The SDK published: $($files.FullName -join ', ')"
+}
+Move-Item -LiteralPath $files[0].FullName -Destination $executable -Force
+
 if (-not $SkipTests) {
-    'Testing the app with this engine and FFmpeg'
-    $env:EBOOT_STUDIO_PARTS = $package
-    try { dotnet run --project "$root/Windows/Tests" --artifacts-path $dotnet }
-    finally { Remove-Item Env:EBOOT_STUDIO_PARTS }
+    'Checking the standalone EXE with a fresh cache'
+    $scratch = New-Item -ItemType Directory -Path (Join-Path $work "bundle-test-$([guid]::NewGuid())")
+    $previous = $env:EBOOT_STUDIO_PARTS
+    try {
+        $cache = Join-Path $scratch 'cache'
+        $start = [Diagnostics.ProcessStartInfo]::new($executable, '--verify-package')
+        $start.UseShellExecute = $false
+        $start.WorkingDirectory = $scratch.FullName
+        $start.Environment['DOTNET_BUNDLE_EXTRACT_BASE_DIR'] = $cache
+        $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+        $start.RedirectStandardError = $true
+        $check = [Diagnostics.Process]::Start($start)
+        $errors = $check.StandardError.ReadToEnd()
+        $check.WaitForExit()
+        if ($check.ExitCode -ne 0) { throw "Standalone EXE check failed ($($check.ExitCode)). $errors" }
+
+        # Exercise the engine and tools that actually came out of the EXE.
+        $dll = @(Get-ChildItem -LiteralPath $cache -Filter EBOOTEngine.dll -File -Recurse)
+        if ($dll.Count -ne 1) { throw 'Expected exactly one extracted engine.' }
+        $extracted = $dll[0].Directory.Parent.FullName
+        foreach ($file in Get-ChildItem -LiteralPath $parts -File -Recurse -Force) {
+            $relative = [IO.Path]::GetRelativePath($parts, $file.FullName)
+            $copy = Join-Path $extracted $relative
+            if ((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash) {
+                throw "Bundle content differs: $relative"
+            }
+        }
+        $env:EBOOT_STUDIO_PARTS = $extracted
+        dotnet run --project "$root/Windows/Tests" --artifacts-path $dotnet
+    }
+    finally {
+        $env:EBOOT_STUDIO_PARTS = $previous
+        Remove-Item -LiteralPath $scratch.FullName -Recurse -Force
+    }
 }
 
 $version = ([xml](Get-Content "$root/Windows/Directory.Build.props" -Raw)).Project.PropertyGroup.Version -replace '\.0$'
 $zip = Join-Path $work "EBOOT-Studio-$version-Windows.zip"
-Compress-Archive $package $zip -Force
+Compress-Archive -LiteralPath $executable -DestinationPath $zip -Force
 "Done: $zip, $([Math]::Round((Get-Item $zip).Length / 1MB)) MB"

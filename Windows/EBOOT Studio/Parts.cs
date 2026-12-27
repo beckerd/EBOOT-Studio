@@ -1,6 +1,6 @@
 namespace EBOOTStudio;
 
-// The engine and FFmpeg come in folders beside the app.
+// The self-extracting .NET host sets BaseDirectory to the bundle cache.
 internal static class Parts
 {
     private static readonly string Folder =
@@ -10,6 +10,7 @@ internal static class Parts
         AppContext.BaseDirectory;
 
     public static string Engine => Path.Combine(Folder, "Engine");
+    public static string Licenses => Path.Combine(Folder, "Licenses");
 
     public static string EngineLibrary => Path.Combine(Engine, OperatingSystem.IsWindows() ? "EBOOTEngine.dll"
         : OperatingSystem.IsMacOS() ? "libEBOOTEngine.dylib" : "libEBOOTEngine.so");

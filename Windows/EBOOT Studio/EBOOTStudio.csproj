@@ -6,10 +6,22 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets/AppIcon.ico</ApplicationIcon>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <!-- One file for the app and .NET, with the few libraries they can't take in beside it. -->
     <PublishSingleFile>true</PublishSingleFile>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
+
+  <!-- Swift loads DLLs and resources by path, and FFmpeg runs out of process.
+       The .NET 10 host restores this layout in its per-user bundle cache. -->
+  <PropertyGroup Condition="'$(StudioPartsDirectory)' != ''">
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+    <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
+    <EnableCompressionInSingleFile>true</EnableCompressionInSingleFile>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(StudioPartsDirectory)' != ''">
+    <Content Include="$(StudioPartsDirectory)\**\*"
+             Link="%(RecursiveDir)%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 
   <!-- Some packages bring debugging files that are larger than the app. -->
   <Target Name="LeaveOutDebuggingFiles" AfterTargets="ComputeResolvedFilesToPublishList">

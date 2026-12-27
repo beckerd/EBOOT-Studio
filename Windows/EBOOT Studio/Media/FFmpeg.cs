@@ -50,7 +50,7 @@ internal static class FFmpeg
         foreach (var argument in arguments) process.StartInfo.ArgumentList.Add(argument);
         // Starting a program can take a while, with a virus scanner looking on.
         try { await Task.Run(process.Start, cancel); }
-        catch (Win32Exception) { throw new StudioException($"{Path.GetFileName(Parts.Program(program))} is missing or was blocked. Extract EBOOT Studio’s ZIP again, with everything in it."); }
+        catch (Win32Exception) { throw new StudioException($"Windows couldn’t start the bundled {Path.GetFileName(Parts.Program(program))}. Reopen EBOOT Studio and check for a Windows security notification."); }
 
         try
         {

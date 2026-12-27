@@ -49,7 +49,7 @@ The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not c
 **For beta testers** — [EBOOT Studio 1.3 Beta 1 for Windows and Mac](https://github.com/beckerd/EBOOT-Studio/releases/tag/v1.3.0-beta.1). Work on copies of your games and keep your original files until you’ve checked the saved results on your PSP.
 
 - **macOS:** `EBOOT Studio.app` requires macOS 26.5 or later on Apple Silicon or Intel.
-- **Windows:** the Windows ZIP requires 64-bit Windows 10 or 11 on an Intel or AMD processor. Extract the whole ZIP, then open `EBOOT Studio.exe` and leave the files beside it where they are. This beta is unsigned, so Windows may show a SmartScreen warning. Check the ZIP against the SHA-256 checksum on the release page before opening it.
+- **Windows** requires 64-bit Windows 10 or 11 on an Intel or AMD processor. Extract `EBOOT Studio.exe` anywhere and open it. This single file includes the engine, media tools, and runtime. The beta is unsigned, so Windows may show a SmartScreen warning. Check the ZIP against the SHA-256 checksum on the release page before opening it.
 
 ## Usage
 
@@ -83,7 +83,11 @@ Install [Swift 6.4](https://www.swift.org/install/windows/), the [.NET 10 SDK](h
 pwsh scripts/build-windows.ps1
 ```
 
-The script builds the engine and the app, downloads FFmpeg and checks it, runs the app's tests, and leaves a ZIP in `build/windows`. To run the engine's own tests on Windows, use `swift test --package-path Shared --build-system native`.
+The script builds the engine and app, downloads and verifies FFmpeg, and tests the packaged app. It writes `build/windows/EBOOT Studio.exe` and a ZIP containing just that EXE. Copy the EXE anywhere to run it.
+
+On first launch, the app unpacks its runtime, engine, media tools, and licenses into the current user's temporary folder (by default, `%TEMP%\.net`). Later launches reuse that cache. Select **Licenses** on the welcome screen to read the bundled notices.
+
+To run the engine's own tests on Windows, use `swift test --package-path Shared --build-system native`.
 
 ### POPS profiles
 
