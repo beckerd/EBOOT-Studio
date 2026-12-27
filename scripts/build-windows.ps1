@@ -178,7 +178,19 @@ if (-not $SkipTests) {
     }
     finally {
         $env:EBOOT_STUDIO_PARTS = $previous
-        Remove-Item -LiteralPath $scratch.FullName -Recurse -Force
+        # Windows may briefly keep a test DLL open. Preserve the test result
+        # even if the temporary directory cannot be removed straight away.
+        for ($attempt = 1; $attempt -le 6; $attempt++) {
+            try {
+                Remove-Item -LiteralPath $scratch.FullName -Recurse -Force
+                break
+            }
+            catch {
+                if (-not (Test-Path -LiteralPath $scratch.FullName)) { break }
+                if ($attempt -eq 6) { Write-Warning "Couldn't clean up $scratch. $_" }
+                else { Start-Sleep -Milliseconds 500 }
+            }
+        }
     }
 }
 
