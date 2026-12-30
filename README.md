@@ -44,12 +44,16 @@ The code for EBOOT Studio was written by Astra 6.3 & Fable 5.2. If you are not c
 
 ## Download
 
-**Stable download for Mac** — [EBOOT Studio 1.2](https://github.com/beckerd/EBOOT-Studio/releases/tag/v1.2)
+**[EBOOT Studio 1.3](https://github.com/beckerd/EBOOT-Studio/releases/tag/v1.3)** is available for Windows and macOS.
 
-**For beta testers** — [EBOOT Studio 1.3 Beta 1 for Windows and Mac](https://github.com/beckerd/EBOOT-Studio/releases/tag/v1.3.0-beta.1). Work on copies of your games and keep your original files until you’ve checked the saved results on your PSP.
+| Download | Requirements | Getting started |
+| --- | --- | --- |
+| [Windows ZIP](https://github.com/beckerd/EBOOT-Studio/releases/download/v1.3/EBOOT-Studio-1.3-Windows.zip) | 64-bit Windows 10 or 11 on Intel or AMD | Right-click the ZIP, choose **Extract All**, and open `EBOOT Studio.exe`. The EXE includes the engine, media tools, and runtime. |
+| [Mac ZIP](https://github.com/beckerd/EBOOT-Studio/releases/download/v1.3/EBOOT-Studio-1.3-macOS.zip) | macOS 26.5 or later on Apple Silicon or Intel | Unzip and move `EBOOT Studio.app` to Applications. |
 
-- **macOS:** `EBOOT Studio.app` requires macOS 26.5 or later on Apple Silicon or Intel.
-- **Windows** requires 64-bit Windows 10 or 11 on an Intel or AMD processor. Extract `EBOOT Studio.exe` anywhere and open it. This single file includes the engine, media tools, and runtime. The beta is unsigned, so Windows may show a SmartScreen warning. Check the ZIP against the SHA-256 checksum on the release page before opening it.
+The Mac app is signed and notarized. The Windows app is unsigned, so Windows may show a SmartScreen warning. Check your ZIP against the [SHA-256 checksums](https://github.com/beckerd/EBOOT-Studio/releases/download/v1.3/SHA256SUMS.txt) before opening it.
+
+Keep your original game files until you’ve checked the saved copies on your PSP.
 
 ## Usage
 
