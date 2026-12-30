@@ -1,0 +1,118 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:EBOOTStudio.Views"
+             xmlns:vm="using:EBOOTStudio.ViewModels"
+             x:Class="EBOOTStudio.Views.SlotView"
+             x:ClassModifier="internal"
+             x:DataType="vm:SlotViewModel">
+  <UserControl.Styles>
+    <Style Selector="Border#Preview">
+      <Setter Property="BorderBrush" Value="{DynamicResource LineBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border#Preview.Dropping">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+      <Setter Property="BorderThickness" Value="2" />
+    </Style>
+    <!-- While an icon plays, its button only shows under the pointer. -->
+    <Style Selector="Button.Playing:not(:pointerover) Border.Play">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Margin="0,18">
+    <!-- Each preview also takes files. -->
+    <Border Name="Preview" DockPanel.Dock="Left" Width="176" Height="104" Margin="0,0,18,0" CornerRadius="8" VerticalAlignment="Top"
+            Background="{DynamicResource FillBrush}" v:FileDrop.Command="{Binding DropCommand}">
+      <Panel>
+        <!-- Nothing here yet, or a picture that couldn't be shown -->
+        <StackPanel VerticalAlignment="Center" Spacing="6" IsVisible="{Binding IsBlank}" TextElement.Foreground="{DynamicResource TertiaryBrush}">
+          <v:Symbol Kind="{Binding Symbol}" Width="26" Height="26" />
+          <TextBlock Classes="Small" Text="{Binding DropPrompt}" HorizontalAlignment="Center" IsVisible="{Binding !HasData}" />
+        </StackPanel>
+
+        <Border Margin="4" CornerRadius="4" ClipToBounds="True" HorizontalAlignment="Center" VerticalAlignment="Center"
+                IsVisible="{Binding Picture, Converter={x:Static ObjectConverters.IsNotNull}}">
+          <Image Source="{Binding Picture}" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        </Border>
+
+        <ContentControl Content="{Binding Video}">
+          <ContentControl.DataTemplates>
+            <DataTemplate DataType="vm:IconPreview">
+              <Panel>
+                <ProgressBar IsIndeterminate="True" Width="60" VerticalAlignment="Center" IsVisible="{Binding IsLoading}" />
+                <StackPanel VerticalAlignment="Center" Spacing="6" IsVisible="{Binding HasFailed}" Background="Transparent"
+                            TextElement.Foreground="{DynamicResource SecondaryBrush}"
+                            ToolTip.Tip="This animated icon couldn’t be decoded. You can still export or replace it.">
+                  <v:Symbol Kind="Film" Width="26" Height="26" />
+                  <TextBlock Classes="Small" Text="Preview unavailable" HorizontalAlignment="Center" />
+                </StackPanel>
+                <Button Classes="Bare" Classes.Playing="{Binding IsPlaying}" Margin="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                        IsVisible="{Binding Picture, Converter={x:Static ObjectConverters.IsNotNull}}"
+                        Command="{Binding ToggleCommand}" ToolTip.Tip="{Binding Hint}" AutomationProperties.Name="{Binding Hint}">
+                  <Panel>
+                    <Border CornerRadius="4" ClipToBounds="True">
+                      <Image Source="{Binding Picture}" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                    </Border>
+                    <Border Classes="Play">
+                      <Panel>
+                        <v:Symbol Kind="Play" IsVisible="{Binding !IsPlaying}" />
+                        <v:Symbol Kind="Pause" IsVisible="{Binding IsPlaying}" />
+                      </Panel>
+                    </Border>
+                  </Panel>
+                </Button>
+              </Panel>
+            </DataTemplate>
+          </ContentControl.DataTemplates>
+        </ContentControl>
+
+        <ContentControl Content="{Binding Music}">
+          <ContentControl.DataTemplates>
+            <DataTemplate DataType="vm:MusicPreview">
+              <Panel>
+                <TextBlock Classes="Detail Small" Text="{Binding Error}" TextAlignment="Center" Margin="10" VerticalAlignment="Center"
+                           IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                <StackPanel VerticalAlignment="Center" Spacing="8" IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNull}}">
+                  <Button Classes="Bare" HorizontalAlignment="Center" Command="{Binding ToggleCommand}"
+                          ToolTip.Tip="{Binding Hint}" AutomationProperties.Name="{Binding Hint}">
+                    <Border Classes="Play">
+                      <Panel>
+                        <v:Symbol Kind="Play" IsVisible="{Binding !IsPlaying}" />
+                        <v:Symbol Kind="Pause" IsVisible="{Binding IsPlaying}" />
+                      </Panel>
+                    </Border>
+                  </Button>
+                  <StackPanel Spacing="4">
+                    <ProgressBar Width="126" Maximum="1" Value="{Binding Progress, Mode=OneWay}" IsVisible="{Binding IsReady}" />
+                    <TextBlock Classes="Small Digits" Text="{Binding Time}" Foreground="{DynamicResource SecondaryBrush}" HorizontalAlignment="Center" />
+                  </StackPanel>
+                </StackPanel>
+              </Panel>
+            </DataTemplate>
+          </ContentControl.DataTemplates>
+        </ContentControl>
+      </Panel>
+    </Border>
+
+    <StackPanel Spacing="3">
+      <DockPanel Height="22">
+        <TextBlock DockPanel.Dock="Right" Text="{Binding Section}" FontFamily="Cascadia Mono, Consolas, Menlo, monospace" FontSize="11"
+                   Foreground="{DynamicResource TertiaryBrush}" VerticalAlignment="Center" />
+        <TextBlock DockPanel.Dock="Left" Classes="Name" Text="{Binding Title}" VerticalAlignment="Center" />
+        <Button Classes="Symbol" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="4,-3" IsVisible="{Binding CanEditClip}"
+                Command="{Binding EditClipCommand}" ToolTip.Tip="{Binding EditName}" AutomationProperties.Name="{Binding EditName}">
+          <v:Symbol Kind="Pencil" Width="16" Height="16" />
+        </Button>
+      </DockPanel>
+      <TextBlock Classes="Detail" Text="{Binding Detail}" />
+      <TextBlock Classes="Detail Faint" Text="{Binding Summary}" />
+      <TextBlock Classes="Detail Caution" Text="{Binding Caution}" IsVisible="{Binding Caution, Converter={x:Static ObjectConverters.IsNotNull}}" />
+      <WrapPanel ItemSpacing="8" LineSpacing="8" Margin="0,7,0,0">
+        <Button Content="{Binding ChooseLabel}" Command="{Binding ChooseCommand}" />
+        <Button Content="Export…" Command="{Binding ExportCommand}" />
+        <Button Content="Remove" Command="{Binding RemoveCommand}" IsVisible="{Binding IsExtra}" />
+      </WrapPanel>
+    </StackPanel>
+  </DockPanel>
+</UserControl>

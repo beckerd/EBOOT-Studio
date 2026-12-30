@@ -1,0 +1,77 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:v="using:EBOOTStudio.Views"
+             xmlns:vm="using:EBOOTStudio.ViewModels"
+             x:Class="EBOOTStudio.Views.WelcomeView"
+             x:ClassModifier="internal"
+             x:DataType="vm:StudioViewModel">
+  <UserControl.Styles>
+    <!-- One of the two things the app does. -->
+    <Style Selector="Button.Workflow">
+      <Setter Property="Padding" Value="18,15" />
+      <Setter Property="CornerRadius" Value="12" />
+      <Setter Property="Background" Value="{DynamicResource FillBrush}" />
+      <Setter Property="HorizontalAlignment" Value="Stretch" />
+      <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+      <Setter Property="FocusAdorner">
+        <FocusAdornerTemplate>
+          <Border BorderThickness="2" BorderBrush="{DynamicResource TextBrush}" CornerRadius="12" />
+        </FocusAdornerTemplate>
+      </Setter>
+      <Style Selector="^:pointerover /template/ ContentPresenter#PART_ContentPresenter, ^:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource FillHoverBrush}" />
+      </Style>
+    </Style>
+    <Style Selector="Border#Landing">
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.15" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Panel.Dropping > Border#Landing">
+      <Setter Property="Opacity" Value="1" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- The whole window takes files. A frame shows when some are about to land. -->
+  <Panel Background="Transparent" v:FileDrop.Command="{Binding OpenFilesCommand}">
+    <StackPanel MaxWidth="450" Margin="40,30,40,50" Spacing="30" VerticalAlignment="Center">
+      <StackPanel Spacing="16">
+        <Image Source="/Assets/AppIcon.png" Width="112" Height="112" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        <StackPanel Spacing="4">
+          <TextBlock Classes="Title" Text="EBOOT Studio" HorizontalAlignment="Center" />
+          <TextBlock Text="Drop a file here, or pick a workflow." FontSize="16"
+                     Foreground="{DynamicResource SecondaryBrush}" HorizontalAlignment="Center" />
+        </StackPanel>
+      </StackPanel>
+      <StackPanel Spacing="6">
+        <Button Classes="Workflow" Command="{Binding ChooseGameCommand}">
+          <DockPanel>
+            <v:Symbol DockPanel.Dock="Left" Kind="Brush" Width="26" Height="26" Margin="2,0,18,0" Foreground="{DynamicResource BrushBrush}" />
+            <StackPanel Spacing="2">
+              <TextBlock Classes="Name" Text="Edit a PBP, ISO, or CSO" />
+              <TextBlock Classes="Detail" Text="Customize the title, artwork, animated icon, and menu music." />
+            </StackPanel>
+          </DockPanel>
+        </Button>
+        <Button Classes="Workflow" Command="{Binding ConvertCommand}">
+          <DockPanel>
+            <v:Symbol DockPanel.Dock="Left" Kind="Disc" Width="26" Height="26" Margin="2,0,18,0" Foreground="{DynamicResource AccentBrush}" />
+            <StackPanel Spacing="2">
+              <TextBlock Classes="Name" Text="Convert PSX → PSP" />
+              <TextBlock Classes="Detail" Text="Turn a PSX disc rip (BIN/CUE, CCD/IMG/SUB, or ECM) into a fresh EBOOT.PBP." />
+            </StackPanel>
+          </DockPanel>
+        </Button>
+      </StackPanel>
+    </StackPanel>
+    <Button Classes="Bare" Content="Licenses" Click="ShowLicenses" IsVisible="{x:Static v:WelcomeView.HasLicenses}"
+            Foreground="{DynamicResource SecondaryBrush}" FontSize="12" Padding="10,4"
+            HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="0,0,0,12"
+            ToolTip.Tip="Open the included software licenses" />
+    <Border Name="Landing" Margin="12,32,12,12" CornerRadius="12" IsHitTestVisible="False"
+            BorderBrush="{DynamicResource AccentBrush}" BorderThickness="2.5" Background="{DynamicResource AccentTintBrush}" />
+  </Panel>
+</UserControl>

@@ -11,7 +11,7 @@ import tarfile
 REVISION = "3b84838a753282b495def6e4ba8f6d73e2aa06c9"
 SHA256 = "8ac7d9534b92707e0afbd40da838493150cd4d76a4a2a7d015b251c151278df8"
 SOURCE = f"https://codeload.github.com/sahlberg/pop-fe/tar.gz/{REVISION}"
-OUTPUT = Path(__file__).resolve().parents[1] / "EBOOT Studio/Resources/POPSProfiles.bin"
+OUTPUT = Path(__file__).resolve().parents[1] / "Shared/Sources/EBOOTCore/Resources/POPSProfiles.bin"
 
 
 def build(archive):

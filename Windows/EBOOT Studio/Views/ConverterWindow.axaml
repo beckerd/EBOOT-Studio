@@ -1,0 +1,186 @@
+<v:PanelWindow xmlns="https://github.com/avaloniaui"
+               xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+               xmlns:v="using:EBOOTStudio.Views"
+               xmlns:vm="using:EBOOTStudio.ViewModels"
+               x:Class="EBOOTStudio.Views.ConverterWindow"
+               x:ClassModifier="internal"
+               x:DataType="vm:ConverterViewModel"
+               Title="Convert PSX → PSP" Icon="/Assets/AppIcon.ico">
+  <v:PanelWindow.Styles>
+    <Style Selector="TextBlock.Label">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Foreground" Value="{DynamicResource SecondaryBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.Kind">
+      <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Menlo, monospace" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Width" Value="28" />
+      <Setter Property="Foreground" Value="{DynamicResource SecondaryBrush}" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.File">
+      <Setter Property="FontSize" Value="13" />
+      <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="v|FileMark">
+      <Setter Property="Width" Value="16" />
+      <Setter Property="Height" Value="16" />
+      <Setter Property="Margin" Value="0,2,7,2" />
+    </Style>
+    <Style Selector="Border.Disc">
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="BorderThickness" Value="2" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Background" Value="{DynamicResource FillBrush}" />
+      <Setter Property="Padding" Value="9,7" />
+    </Style>
+    <Style Selector="Border.Disc.Dropping">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button.Tiny">
+      <Setter Property="Width" Value="22" />
+      <Setter Property="Height" Value="22" />
+    </Style>
+  </v:PanelWindow.Styles>
+
+  <Panel>
+    <DockPanel Width="638" Margin="0,30,0,22">
+      <DockPanel DockPanel.Dock="Bottom" LastChildFill="False" Margin="24,18,24,0">
+        <Button DockPanel.Dock="Left" Classes="Large" Content="Cancel" Command="{Binding CancelCommand}" IsCancel="True" />
+        <Button DockPanel.Dock="Right" Classes="Large accent" Content="Convert…" Command="{Binding ConvertCommand}" IsDefault="True" />
+      </DockPanel>
+
+      <ScrollViewer>
+        <StackPanel Spacing="18" Margin="24,0">
+          <TextBlock Classes="Heading" Text="Convert PSX → PSP" />
+
+          <StackPanel Spacing="6" IsEnabled="{Binding IsIdle}">
+            <TextBlock Classes="Label" Text="Title" />
+            <TextBox Text="{Binding Title}" PlaceholderText="Game title" AutomationProperties.Name="Game title" />
+          </StackPanel>
+
+          <StackPanel Spacing="6" IsEnabled="{Binding IsIdle}">
+            <DockPanel>
+              <Button DockPanel.Dock="Right" Command="{Binding AddDiscCommand}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <v:Symbol Kind="Add" Width="12" Height="12" />
+                  <TextBlock Text="Add Disc" />
+                </StackPanel>
+              </Button>
+              <TextBlock Classes="Label" Text="Discs" />
+            </DockPanel>
+
+            <!-- Its scrollbar goes beside the discs. -->
+            <ScrollViewer MaxHeight="350" Margin="0,0,-20,0">
+              <ItemsControl ItemsSource="{Binding Discs}" Margin="0,0,20,0">
+                <ItemsControl.ItemsPanel>
+                  <ItemsPanelTemplate>
+                    <StackPanel Spacing="8" />
+                  </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="vm:DiscViewModel">
+                    <Grid ColumnDefinitions="22,*,128">
+                      <TextBlock Classes="Detail Small" Text="{Binding Number}" Margin="4,12,0,0" />
+                      <Border Grid.Column="1" Classes="Disc" v:FileDrop.Command="{Binding DropCommand}">
+                        <StackPanel Spacing="2">
+                          <DockPanel ToolTip.Tip="{Binding ImageTip}" Background="Transparent">
+                            <v:FileMark DockPanel.Dock="Left" State="{Binding ImageState}" VerticalAlignment="Top" />
+                            <Panel DockPanel.Dock="Left" Height="20" VerticalAlignment="Top">
+                              <TextBlock Classes="Kind" Text="IMG" />
+                            </Panel>
+                            <StackPanel>
+                              <ItemsControl ItemsSource="{Binding ImageNames}">
+                                <ItemsControl.ItemTemplate>
+                                  <DataTemplate>
+                                    <Panel Height="20">
+                                      <TextBlock Classes="File" Text="{Binding}" />
+                                    </Panel>
+                                  </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                              </ItemsControl>
+                              <TextBlock Classes="Detail Small" Text="{Binding ImageNote}" IsVisible="{Binding ImageNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            </StackPanel>
+                          </DockPanel>
+                          <DockPanel>
+                            <v:FileMark DockPanel.Dock="Left" State="{Binding SheetState}" />
+                            <TextBlock DockPanel.Dock="Left" Classes="Kind" Text="{Binding SheetLabel}" />
+                            <TextBlock Classes="File" Text="{Binding SheetName}" />
+                          </DockPanel>
+                          <DockPanel>
+                            <v:FileMark DockPanel.Dock="Left" State="{Binding SubchannelState}" />
+                            <TextBlock DockPanel.Dock="Left" Classes="Kind" Text="SUB" />
+                            <Button DockPanel.Dock="Right" Classes="Symbol Tiny" Margin="0,-3" IsVisible="{Binding HasSubchannel}" Command="{Binding RemoveSubchannelCommand}"
+                                    ToolTip.Tip="Remove the SUB file" AutomationProperties.Name="Remove the SUB file">
+                              <v:Symbol Kind="Clear" Width="16" Height="16" />
+                            </Button>
+                            <TextBlock Classes="File" Text="{Binding SubchannelName}" />
+                          </DockPanel>
+                          <DockPanel IsVisible="{Binding HasProfile}">
+                            <v:FileMark DockPanel.Dock="Left" State="Found" />
+                            <TextBlock DockPanel.Dock="Left" Classes="Kind" Text="CFG" />
+                            <Button DockPanel.Dock="Right" Classes="Symbol Tiny" Margin="0,-3" Command="{Binding RemoveProfileCommand}"
+                                    ToolTip.Tip="Remove the POPS profile" AutomationProperties.Name="Remove the POPS profile">
+                              <v:Symbol Kind="Clear" Width="16" Height="16" />
+                            </Button>
+                            <TextBlock Classes="File" Text="{Binding ProfileName}" />
+                          </DockPanel>
+                          <TextBlock Classes="Detail Small Error" Text="{Binding Issue}" IsVisible="{Binding Issue, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                          <CheckBox Content="Include ATRAC3 for CD audio" IsChecked="{Binding IncludesATRAC3}" IsVisible="{Binding CanChooseAudio}" />
+                          <TextBlock Classes="Detail Small" Text="{Binding AudioNote}" IsVisible="{Binding AudioNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                          <TextBlock Classes="Detail Small Caution" Text="{Binding Warning}" IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                          <TextBlock Classes="Detail Small" Text="{Binding Prompt}" Margin="0,3,0,0" IsVisible="{Binding Prompt, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        </StackPanel>
+                      </Border>
+                      <StackPanel Grid.Column="2" Margin="10,0,0,0" Spacing="5">
+                        <TextBox Text="{Binding ID}" PlaceholderText="Auto ID" AutomationProperties.Name="Disc ID"
+                                 ToolTip.Tip="Leave blank to detect the disc ID during conversion, or enter it manually." />
+                        <DockPanel>
+                          <Button DockPanel.Dock="Right" Classes="Symbol Tiny" Command="{Binding RemoveCommand}"
+                                  ToolTip.Tip="Remove this disc row" AutomationProperties.Name="Remove this disc row">
+                            <v:Symbol Kind="Minus" Width="17" Height="17" />
+                          </Button>
+                          <Button DockPanel.Dock="Right" Classes="Symbol Tiny" Command="{Binding ClearCommand}"
+                                  ToolTip.Tip="Clear this disc" AutomationProperties.Name="Clear this disc">
+                            <v:Symbol Kind="Clear" Width="17" Height="17" />
+                          </Button>
+                          <Button Content="Choose…" Padding="8,4,8,5" HorizontalAlignment="Left" Command="{Binding ChooseCommand}" />
+                        </DockPanel>
+                      </StackPanel>
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+
+            <CheckBox Content="Apply matching POPS profiles automatically" IsChecked="{Binding UseBuiltInProfiles}" Margin="0,4,0,0" />
+            <TextBlock Classes="Detail Small" Text="Profiles adjust playback for specific discs. Add a .pspconfig file to override the built-in settings." />
+          </StackPanel>
+
+          <StackPanel Spacing="6" IsEnabled="{Binding IsIdle}">
+            <TextBlock Classes="Label" Text="Opening Screen" />
+            <Border Classes="Segments" HorizontalAlignment="Left">
+              <UniformGrid Rows="1">
+                <RadioButton Classes="Segment" GroupName="Boot" Content="POPS default" IsChecked="{Binding UseDefaultBootScreen}" />
+                <RadioButton Classes="Segment" GroupName="Boot" Content="Original" IsChecked="{Binding UseOriginalBootScreen}" />
+              </UniformGrid>
+            </Border>
+            <TextBlock Classes="Detail Small" Text="Keep the POPS splash shown at launch, or replace it with the classic boot screen." />
+          </StackPanel>
+
+          <StackPanel Spacing="6" IsVisible="{Binding IsConverting}">
+            <ProgressBar Maximum="1" Value="{Binding Progress, Mode=OneWay}" />
+            <TextBlock Classes="Detail Small" Text="{Binding Status}" />
+          </StackPanel>
+          <SelectableTextBlock FontSize="12" LineHeight="16" TextWrapping="Wrap" Foreground="{DynamicResource ErrorBrush}" Text="{Binding Error}"
+                               IsVisible="{Binding Error, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        </StackPanel>
+      </ScrollViewer>
+    </DockPanel>
+    <Border Height="30" VerticalAlignment="Top" Background="Transparent" WindowDecorationProperties.ElementRole="TitleBar" />
+  </Panel>
+</v:PanelWindow>
