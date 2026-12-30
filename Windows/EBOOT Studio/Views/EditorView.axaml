@@ -24,7 +24,11 @@
   <DockPanel Margin="0,30,0,0">
     <DockPanel DockPanel.Dock="Bottom" Margin="20,12" LastChildFill="False">
       <Button DockPanel.Dock="Left" Classes="Large" Content="Start Over" Command="{Binding StartOverCommand}" />
-      <Button DockPanel.Dock="Right" Classes="Large accent" Content="Save As…" Command="{Binding SaveCommand}" ToolTip.Tip="Ctrl+S" />
+      <Button DockPanel.Dock="Right" Classes="Large accent" Content="Save As…" Command="{Binding SaveCommand}"
+              AutomationProperties.AcceleratorKey="Ctrl+S" />
+      <!-- A tooltip here can take the first click away from Save As. -->
+      <TextBlock DockPanel.Dock="Right" Classes="Detail Faint" Text="Ctrl+S" Margin="0,0,12,0"
+                 VerticalAlignment="Center" IsHitTestVisible="False" />
     </DockPanel>
     <Border DockPanel.Dock="Bottom" Classes="Line" />
 

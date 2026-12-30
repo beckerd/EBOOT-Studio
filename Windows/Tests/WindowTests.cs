@@ -144,6 +144,33 @@ public sealed class WindowTests : IDisposable
     }
 
     [AvaloniaFact]
+    public async Task SavesOnTheFirstClickAfterHovering()
+    {
+        var (window, studio) = await ShowAsync(scratch.Write("EBOOT.PBP", Fixtures.PBP("Game")));
+        var save = Find<Button>(window, button => button.Content is "Save As…");
+        var at = Middle(save, window);
+
+        // Leave the pointer still long enough for a shortcut popup to appear.
+        ToolTip.SetShowDelay(save, 5);
+        window.MouseMove(at);
+        await ScreenTests.SettleAsync();
+        window.MouseDown(at, MouseButton.Left);
+        window.MouseUp(at, MouseButton.Left);
+        await ScreenTests.SettleAsync();
+        Assert.Equal(["save EBOOT.PBP"], answers.Asked);
+
+        // The first picker was cancelled. One more click should reopen it.
+        answers.Destination = scratch["Copy.PBP"];
+        Click(window, at);
+        await ScreenTests.SettleAsync(() => studio.Card is SavedCard);
+        Assert.Equal(["save EBOOT.PBP", "save EBOOT.PBP"], answers.Asked);
+        Assert.True(File.Exists(answers.Destination));
+        Press(window, PhysicalKey.Enter);
+        await ScreenTests.SettleAsync(() => studio.IsWelcoming);
+        window.Close();
+    }
+
+    [AvaloniaFact]
     public async Task SavesFromTheKeyboard()
     {
         var (window, studio) = await ShowAsync();
