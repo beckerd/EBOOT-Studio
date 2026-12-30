@@ -11,9 +11,10 @@ permissions:
   contents: read
 
 jobs:
+  # Swift 6.4.4 bundles Clang 21. The VS 2026 headers require Clang 22.
   engine:
     name: Test the engine
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -25,7 +26,7 @@ jobs:
 
   app:
     name: Build and test the app
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
